@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Скачивает GGUF Qwen3.5-0.8B (только текстовая модель, без mmproj).
 # Репозиторий и имена файлов — из src/config.py (единый источник правды).
-#   bash scripts/download_model.sh            # Q8_0 (по умолчанию для сабмита)
+#   bash scripts/download_model.sh            # Q5_K_M (по умолчанию для сабмита)
 #   bash scripts/download_model.sh all        # Q8_0 + Q5_K_M + Q4_K_M (для bench)
 #   bash scripts/download_model.sh Q4_K_M     # конкретная квантизация
 set -euo pipefail
@@ -11,7 +11,7 @@ command -v "$PY" >/dev/null 2>&1 || PY=python
 
 REPO=$("$PY" -c "import src.config as c; print(c.MODEL_REPO)")
 DIR=$("$PY" -c "import src.config as c; print(c.MODEL_DIR)")
-WHAT="${1:-Q8_0}"
+WHAT="${1:-Q5_K_M}"
 if [ "$WHAT" = "all" ]; then
   QUANTS=$("$PY" -c "import src.config as c; print(' '.join(c.MODEL_FILES))")
 else

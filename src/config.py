@@ -76,7 +76,7 @@ MODEL_FILES = {
     "Q5_K_M": "Qwen3.5-0.8B-Q5_K_M.gguf",  # 590 057 728 байт
     "Q4_K_M": "Qwen3.5-0.8B-Q4_K_M.gguf",  # 532 517 120 байт
 }
-MODEL_QUANT = os.environ.get("TUTOR_QUANT", "Q8_0")
+MODEL_QUANT = os.environ.get("TUTOR_QUANT", "Q5_K_M")  # prefill ~2× быстрее Q8_0 (bench)
 MODEL_DIR = os.environ.get("TUTOR_MODEL_DIR", str(ROOT / "models"))
 
 
@@ -124,6 +124,11 @@ GEN_REPEAT_PENALTY = 1.05
 GEN_SEED = 42
 GEN_ENABLE_THINKING = False
 REQUEST_TIMEOUT_S = 60
+# Бюджет времени на запись: генерация обрывается сервером (t_max_predict_ms) так,
+# чтобы уложиться в TIME_BUDGET_S от начала записи; недостающие поля — из шаблонов.
+TIME_BUDGET_S = float(os.environ.get("TUTOR_BUDGET", "8.0"))
+REGEN_BUDGET_S = 4.0   # перегенерация (Файрвол/качество) — только если прошло меньше
+REGEN_MAX_TOKENS = 140
 # GBNF-грамматика формата Д/Ш×(2–4)/В: модель физически не может выдать мусор,
 # а генерация заканчивается сразу после вопроса (экономия токенов).
 GEN_USE_GRAMMAR = os.environ.get("TUTOR_GRAMMAR", "1") == "1"

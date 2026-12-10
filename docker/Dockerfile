@@ -2,7 +2,7 @@
 # Образ для сдачи: llama.cpp (CPU, AVX2, без -march=native) + пайплайн + модель.
 # Инференс работает при --network none: всё нужное внутри образа.
 #
-#   bash scripts/download_model.sh                       # models/Qwen3.5-0.8B-Q8_0.gguf
+#   bash scripts/download_model.sh                       # models/Qwen3.5-0.8B-Q5_K_M.gguf
 #   docker build -f docker/Dockerfile -t airgap-tutor .
 #   docker run --rm --cpus=4 -m 8g --network none -v "$PWD/data:/data" airgap-tutor \
 #       --input /data/sample_check.csv --output /data/predictions.csv
@@ -32,7 +32,7 @@ COPY tests/ tests/
 COPY data/ data/
 COPY predict.py .
 
-ARG MODEL_FILE=Qwen3.5-0.8B-Q8_0.gguf
+ARG MODEL_FILE=Qwen3.5-0.8B-Q5_K_M.gguf
 COPY models/${MODEL_FILE} /app/models/${MODEL_FILE}
 ENV LLAMA_SERVER=/app/bin/llama-server \
     LLAMA_BENCH=/app/bin/llama-bench \

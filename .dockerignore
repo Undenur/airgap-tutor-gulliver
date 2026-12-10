@@ -6,4 +6,4 @@ eval/runs
 **/__pycache__
 .pytest_cache
 models/*
-!models/Qwen3.5-0.8B-Q8_0.gguf
+!models/Qwen3.5-0.8B-Q5_K_M.gguf
