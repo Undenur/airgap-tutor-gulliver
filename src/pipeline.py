@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from . import config as C
-from . import extract, fallbacks, firewall, forensics, generate, prompt, quality, templates
+from . import admit as admit_mod, binary, extract, fallbacks, firewall, forensics, generate, prompt, quality, templates
 from .normalize import YESNO
 from .parse import ParseResult, parse_output
 
@@ -96,6 +96,9 @@ class Trace:
     prompt_n: int | None = None
     cache_n: int | None = None
     term: str | None = None
+    binary: str | None = None
+    admit: list = field(default_factory=list)
+    safe_answer: bool = False
 
 
 def _default_generate(messages: list, lang: str, **kw) -> "generate.GenResult":
@@ -239,8 +242,9 @@ def run_record(record: dict, gen: GenerateFn | None = None) -> Trace:
     ref = firewall.Reference.build(correct, lang=lang, extra=[student] if card.student_correct else [],
                                    task=task, subject=subject, student=student)
     etype = card.error_type
-    if ref.parsed.kind == YESNO and not card.student_correct and etype != forensics.T_EMPTY:
-        etype = "yesno"   # бинарная задача: диагноз без оценки выбора ученика
+    bkind = binary.kind(task, correct, student) if etype != forensics.T_EMPTY else None
+    if bkind:
+        etype = "binary"   # да/нет, 2 варианта, сравнение: модель не зовём, оценки выбора нет — ни «верно», ни «неверно»
     ex = extract.extract(task, lang)
     slots = ex.slots("nonsi" if etype in (forensics.T_UNITS, forensics.T_INFO_UNITS) else None)
     msgs = prompt.build_messages(task, student, subject, lang, card)
@@ -257,7 +261,8 @@ def run_record(record: dict, gen: GenerateFn | None = None) -> Trace:
         return v
 
     model_cont, model_step = "", ""
-    full_template_diag = card.student_correct or etype == forensics.T_EMPTY
+    full_template_diag = card.student_correct or etype in (forensics.T_EMPTY, "binary")
+    tr.binary = bkind
     try:
         if full_template_diag:
             # «верно» и «пусто» — целостный детерминированный режим, модель не вызываем
@@ -331,7 +336,10 @@ def run_record(record: dict, gen: GenerateFn | None = None) -> Trace:
     except Exception as e:
         tr.error = (tr.error or "") + f" | firewall: {type(e).__name__}: {e}"
         final = templates.safe(lang, subject, etype, key)
-    tr.final = serialize_fields(final)
+    adm = {}
+    tr.final = admit_mod.admit(record, serialize_fields(final), adm)
+    tr.admit = adm.get("admit", [])
+    tr.safe_answer = bool(tr.admit)
     tr.latency_s = time.perf_counter() - t0
     tr.over_budget = tr.latency_s > C.TIME_BUDGET_S
     return tr
@@ -340,8 +348,8 @@ def run_record(record: dict, gen: GenerateFn | None = None) -> Trace:
 def predict_one(record: dict, gen: GenerateFn | None = None) -> dict:
     """Одна запись → dict с ключами из config.OUT_KEYS. Никогда не бросает исключений."""
     try:
-        return run_record(record, gen).final
+        out = run_record(record, gen).final
     except Exception:
         traceback.print_exc()
-        lang = map_lang(record.get(C.COL_LANG))
-        return serialize_fields(fallbacks.get(lang, "wrong"))
+        return admit_mod.safe_answer(record)
+    return admit_mod.admit(record, out)   # повторно: файл сдачи получает только допущенное

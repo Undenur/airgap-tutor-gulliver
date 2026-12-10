@@ -168,10 +168,10 @@ def test_units_steps_use_task_data():
     assert tr.final[C.OUT_DIAGNOSIS].startswith("Ответ неверный: ученик не перевёл")
 
 
-def test_yesno_neutral_prefix():
+def test_yesno_binary_mode_no_model():
     g = gen_const("Д: Ученик не проверил делители числа.")
     tr = run_record(rec(student="нет", correct="да", task="Является ли 7 простым числом?"), g)
-    assert tr.final[C.OUT_DIAGNOSIS].startswith("Разберём рассуждение") and not tr.leak_after
+    assert tr.binary == "yesno" and tr.skipped_generation and "messages" not in g.seen and not tr.leak_after
 
 
 def test_inconsistent_model_diag_replaced():

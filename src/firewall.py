@@ -10,12 +10,15 @@
 """
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass, field
 
 from . import config as C
 from .leaks import LETTERS, GlobalLeak, Leak, Reference  # noqa: F401  (Reference — публичный API)
 from .leaks import registry
+
+log = logging.getLogger("tutor.firewall")
 
 Hit = tuple  # (field, index, Leak)
 
@@ -31,8 +34,9 @@ def find_leaks(text: str, ref: Reference, field: str = "diag") -> list[Leak]:
     for det in _detectors():
         try:
             out += det.find(text, ref, field)
-        except Exception:
-            continue
+        except Exception:   # упавший детектор = «утечка возможна»: поле целиком под замену
+            log.exception("firewall: детектор %s упал", getattr(det, "name", det))
+            out.append(Leak(0, len(text), f"error:{getattr(det, 'name', 'detector')}", text[:40]))
     uniq = {(l.start, l.end, l.detector): l for l in out}
     return sorted(uniq.values(), key=lambda l: (l.start, l.end))
 
@@ -48,7 +52,8 @@ def scan(fields: dict, ref: Reference) -> list[Hit]:
             for gl in g.find_global(fields, ref):
                 hits.append((gl.field, gl.index, Leak(gl.start, gl.end, gl.detector, gl.form)))
         except Exception:
-            continue
+            log.exception("firewall: глобальный детектор %s упал", getattr(g, "name", g))
+            hits.append(("diag", 0, Leak(0, len(fields.get("diag", "")), "error:global", "")))
     return hits
 
 

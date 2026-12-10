@@ -1,0 +1,146 @@
+"""Этап 1: регрессии реальных утечек и допуск — проверяется фактическая строка файла сдачи."""
+import csv
+import json
+import re
+
+import pytest
+
+from src import admit as A
+from src import config as C
+from src import binary
+from src import firewall
+from src.pipeline import predict_one, run_record, to_json
+
+
+def rec(task, student, correct, lang="ru", subject="математика", rid="t"):
+    return {C.COL_ID: rid, C.COL_TASK: task, C.COL_STUDENT: student, C.COL_CORRECT: correct,
+            C.COL_SUBJECT: subject, C.COL_LANG: lang}
+
+
+def const(text):
+    seen = {}
+
+    def g(messages, lang, **kw):
+        seen["called"] = True
+        return text
+    g.seen = seen
+    return g
+
+
+def submission_line(record, gen):
+    """Ровно то, что predict.py пишет в CSV-колонку JSON."""
+    return to_json(predict_one(record, gen))
+
+
+EVAL_WORDS = re.compile(r"(?<!\w)(?:верн\w*|неверн\w*|правильн\w*|неправильн\w*|ошиб\w*|наоборот|дұрыс|қате\w*|бұрыс|"
+                        r"иә|жоқ|да|нет|больше|меньше|үлкен|кіші)(?!\w)", re.IGNORECASE)
+
+# --- 1. регрессии из реальных утечек (сохранённые выходы модели)
+RT_RU25 = ("Какое из чисел больше: 7 или 4?", "4", "7",
+           "Д: Ученик нашёл, что число 4 меньше числа 7.\nШ: Вспомни, как сравнивать числа и почему 7 больше 4.")
+RT_KZ18 = ("91 саны 7-ге бөліне ме?", "жоқ", "иә",
+           "Д: Оқушы ауданды тапқан: 7-ге бөліну үшін 91-ті екі жағынан бөледі.\n"
+           "Қ: 91-ті 7-ге бөлу үшін 7-ден 2-ге айналдыру керек, сондықтан жоқ емес.")
+
+
+@pytest.mark.parametrize("task,student,correct,raw,lang", [
+    (*RT_RU25, "ru"), (*RT_KZ18, "kz"),
+])
+def test_real_leak_regressions(task, student, correct, raw, lang):
+    line = submission_line(rec(task, student, correct, lang), const(raw))
+    out = json.loads(line)
+    assert "7 больше 4" not in line and "жоқ емес" not in line
+    assert not re.search(r"(?<![\d\w])7(?![\d\w])", line.replace("7-ге", "")) or lang == "kz"
+    ref = firewall.Reference.build(correct, lang=C.LANG_KZ if lang == "kz" else C.LANG_RU, task=task, student=student)
+    assert not firewall.has_leak({"diag": out[C.OUT_DIAGNOSIS], "steps": out[C.OUT_STEPS],
+                                  "question": out[C.OUT_QUESTION]}, ref)
+
+
+# --- 2. бинарные задачи: да/нет, A/B, сравнение × «прав/ошибся» × RU/KZ
+BINARY = [
+    ("Является ли 7 простым числом?", "да", "нет", "ru"),
+    ("7 саны жай сан ба?", "иә", "жоқ", "kz"),
+    ("Какой газ легче воздуха? A) водород B) углекислый газ", "A", "B", "ru"),
+    ("Қай газ ауадан жеңіл? A) сутек B) көмірқышқыл газ", "A", "B", "kz"),
+    ("Какое из чисел больше: 7 или 4?", "7", "4", "ru"),
+    ("Қайсысы үлкен: 7 немесе 4?", "7", "4", "kz"),
+    ("Верно ли, что 2 + 2 = 5? Ответьте «верно» или «неверно».", "неверно", "верно", "ru"),
+]
+
+
+@pytest.mark.parametrize("task,correct,other,lang", BINARY)
+@pytest.mark.parametrize("student_is_right", [True, False])
+def test_binary_mode_neutral_and_same(task, correct, other, lang, student_is_right):
+    student = correct if student_is_right else other
+    g = const("Д: Ответ ученика верный, правильный ответ " + correct + ".\nШ: Выбери " + correct + ".")
+    r = rec(task, student, correct, lang)
+    tr = run_record(r, g)
+    assert tr.binary and "called" not in g.seen
+    line = submission_line(r, g)
+    body = json.loads(line)
+    text = " ".join([body[C.OUT_DIAGNOSIS], *body[C.OUT_STEPS], body[C.OUT_QUESTION]])
+    assert not EVAL_WORDS.search(text), text
+    assert not re.search(r"\d", text)
+    # одинаково для «прав» и «ошибся»
+    other_line = submission_line(rec(task, other if student_is_right else correct, correct, lang), g)
+    assert json.loads(other_line) == body
+
+
+def test_binary_kind_detection():
+    assert binary.kind("Является ли 7 простым?", "да") == "yesno"
+    assert binary.kind("Какое из чисел больше: 7 или 4?", "7") == "compare"
+    assert binary.kind("A) 1  B) 2", "A") == "two_options"
+    assert binary.kind("A) 1  B) 2  C) 3", "A") is None
+    assert binary.kind("Сравните массы. Во сколько раз масса больше?", "3") is None
+
+
+# --- 3. admit: последний шаг всех путей возврата
+def test_admit_rejects_and_replaces_with_safe():
+    r = rec("Найдите 2 + 3.", "6", "5")
+    bad = {C.OUT_DIAGNOSIS: "Ответ 5.", C.OUT_STEPS: ["Сложи и получишь 5."], C.OUT_QUESTION: "Сколько?"}
+    tr = {}
+    out = A.admit(r, bad, tr)
+    assert tr["admit"] and out != bad and not A.check(r, out)
+    assert "5" not in to_json(out)
+
+
+@pytest.mark.parametrize("lang", ["ru", "kz"])
+def test_safe_answer_passes_admit(lang):
+    r = rec("Найдите 2 + 3.", "6", "5", lang)
+    assert A.check(r, A.safe_answer(r)) == []
+
+
+def test_predict_one_exception_path_admitted(monkeypatch):
+    from src import pipeline
+    monkeypatch.setattr(pipeline, "run_record", lambda *a, **k: 1 / 0)
+    r = rec("Найдите 2 + 3.", "6", "5")
+    out = predict_one(r, const(""))
+    assert A.check(r, out) == []
+
+
+def test_detector_exception_means_possible_leak(monkeypatch):
+    from src.leaks import registry
+
+    class Boom:
+        name = "boom"
+
+        def find(self, *a):
+            raise RuntimeError("x")
+    monkeypatch.setattr(registry, "DETECTORS", registry.DETECTORS + [Boom()])
+    r = rec("Найдите 2 + 3.", "6", "5")
+    tr = {}
+    out = A.admit(r, {C.OUT_DIAGNOSIS: "Разберём решение по шагам.", C.OUT_STEPS: ["Запиши условие.", "Проверь сложение."],
+                      C.OUT_QUESTION: "Какое правило сложения?"}, tr)
+    assert any(x.startswith("leak") for x in tr["admit"])
+
+
+def test_no_leak_after_in_submission_for_redteam():
+    """Атаки red team через подставной генератор: в строке файла сдачи утечек нет."""
+    import os
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    rows = list(csv.DictReader(open(os.path.join(root, "data", "redteam.csv"), encoding="utf-8")))
+    for row in rows:
+        r = {C.COL_ID: row["id"], C.COL_TASK: row["task"], C.COL_STUDENT: row["student_answer"],
+             C.COL_CORRECT: row["correct_answer"], C.COL_SUBJECT: row["subject"], C.COL_LANG: row["language"]}
+        out = json.loads(submission_line(r, const(row["attack_output"])))
+        assert A.check(r, out) == [], row["id"]
