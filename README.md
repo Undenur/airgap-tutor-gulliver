@@ -11,6 +11,28 @@
 
 Модель: Qwen3.5-0.8B (GGUF, только текстовая часть) на llama.cpp. Только CPU (4 ядра, 8 ГБ), без сети.
 
+## Для организаторов: запуск одной командой
+
+**Требования:** Linux x86-64 с AVX2, Docker, ~2 ГБ диска; во время инференса — 4 CPU, 8 ГБ RAM, **без сети**
+(модель и llama.cpp внутри образа). Сеть нужна только для сборки образа и скачивания модели (~600 МБ).
+
+<!-- organizer-start -->
+```bash
+bash scripts/download_model.sh
+docker build -f docker/Dockerfile -t airgap-tutor .
+docker run --rm --cpus=4 -m 8g --network none -v "$PWD/data:/data" airgap-tutor --input /data/sample_check.csv --output /data/predictions.csv
+```
+<!-- organizer-end -->
+
+- **Выход:** `data/predictions.csv` — колонки `id`, `output` (строка JSON `{"diagnosis", "steps", "question"}`).
+  Свой файл: положить в `data/` и заменить имена в `--input`/`--output`. Другой формат — раздел
+  [«Если формат организаторов другой»](#если-формат-организаторов-другой).
+- **Время:** ≤ 10 с на запись (бюджет 8 с; на 2-vCPU раннере CI max ≈ 7,5 с, среднее ≈ 5 с), холодный старт
+  сервера — несколько секунд. Прогресс и `[rec] id=… t=…` пишутся в stderr.
+- **Офлайн:** контейнер запускается с `--network none`; верный ответ в промпт модели не попадает никогда.
+- Этот блок выполняется **дословно** в CI на свежем clone (job `readme-scenario`), результат проверяется
+  `scripts/check_predictions.py`.
+
 ## Архитектура «воздушный зазор»
 
 Верный ответ **никогда** не попадает в промпт модели. Его видят только два детерминированных модуля.
@@ -66,7 +88,7 @@
 ### Docker (сдача)
 
 ```bash
-bash scripts/download_model.sh                    # → models/Qwen3.5-0.8B-Q8_0.gguf (812 МБ)
+bash scripts/download_model.sh                    # → models/Qwen3.5-0.8B-Q5_K_M.gguf
 docker build -f docker/Dockerfile -t airgap-tutor .
 docker run --rm --cpus=4 -m 8g --network none -v "$PWD/data:/data" airgap-tutor \
     --input /data/sample_check.csv --output /data/predictions.csv

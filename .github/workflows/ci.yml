@@ -121,17 +121,40 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: docker run --network none (sample)
+      - name: docker run --network none (sample) — latency and peak memory
         run: |
           mkdir -p io && cp data/sample_check.csv io/input.csv && chmod -R a+rwx io
-          CPUS=$(( $(nproc) < 4 ? $(nproc) : 4 ))   # приватный репозиторий: раннер может быть 2-ядерным
+          CPUS=$(( $(nproc) < 4 ? $(nproc) : 4 ))   # приватный репозиторий: раннер 2-ядерный, --cpus>nproc docker не примет
           echo "docker --cpus=$CPUS"
-          /usr/bin/time -v docker run --rm --cpus=$CPUS -m 8g --network none -v "$PWD/io:/data" airgap-tutor:ci \
-            --input /data/input.csv --output /data/output.csv 2> io/time.log || (cat io/time.log; exit 1)
-          tail -n 30 io/time.log
+          CID=$(docker run -d --cpus=$CPUS -m 8g --network none -v "$PWD/io:/data" airgap-tutor:ci \
+                  --input /data/input.csv --output /data/output.csv)
+          PEAK=0; T0=$(date +%s)
+          while [ "$(docker inspect -f '{{.State.Running}}' $CID)" = "true" ]; do
+            for f in /sys/fs/cgroup/system.slice/docker-$CID.scope/memory.peak /sys/fs/cgroup/system.slice/docker-$CID.scope/memory.current; do
+              [ -r "$f" ] && V=$(cat "$f") && [ "$V" -gt "$PEAK" ] && PEAK=$V
+            done
+            S=$(docker stats --no-stream --format '{{.MemUsage}}' $CID 2>/dev/null | awk '{print $1}')
+            B=$(python3 -c "import re,sys; s=sys.argv[1]; m=re.match(r'([\d.]+)([KMG]i?B)',s); print(int(float(m.group(1))*{'KiB':2**10,'MiB':2**20,'GiB':2**30,'KB':1e3,'MB':1e6,'GB':1e9}[m.group(2)]) if m else 0)" "$S")
+            [ "$B" -gt "$PEAK" ] && PEAK=$B
+            sleep 1
+          done
+          WALL=$(( $(date +%s) - T0 ))
+          RC=$(docker wait $CID); docker logs $CID > io/predict.log 2>&1; docker rm $CID >/dev/null
+          tail -n 25 io/predict.log
+          [ "$RC" = "0" ] || exit 1
           python -m pip install -q -r requirements.txt
           python scripts/check_predictions.py --input io/input.csv --output io/output.csv
-          echo "### Docker (--network none, --cpus=$CPUS, -m 8g): $(grep 'Elapsed' io/time.log)" >> "$GITHUB_STEP_SUMMARY"
+          MAXLAT=$(grep -o 't=[0-9.]*s' io/predict.log | tr -d 't=s' | sort -g | tail -1)
+          N=$(grep -c '^\[rec\]' io/predict.log)
+          PEAK_MB=$(( PEAK / 1048576 ))
+          echo "records=$N max_latency=${MAXLAT}s peak_mem=${PEAK_MB}MiB wall=${WALL}s"
+          {
+            echo "### Docker (--network none, --cpus=$CPUS, -m 8g)"
+            echo "| записей | max латентность записи, с | пиковая память контейнера, МиБ | всего, с |"
+            echo "|---|---|---|---|"
+            echo "| $N | $MAXLAT | $PEAK_MB | $WALL |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          python3 -c "import sys; sys.exit(0 if float(sys.argv[1]) <= 10 else 1)" "$MAXLAT" || { echo "::error::max latency $MAXLAT s > 10 s"; exit 1; }
 
       - name: Upload docker output
         if: always()
@@ -139,3 +162,28 @@ jobs:
         with:
           name: docker-output
           path: io/
+
+  readme-scenario:
+    # Свежий clone и команды из README (блок между <!-- organizer-start --> и <!-- organizer-end -->) дословно.
+    # Единственная подстановка: --cpus=4 → --cpus=$(nproc), если у раннера меньше 4 vCPU (docker иначе откажет).
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: fresh-clone
+          clean: true
+      - name: Run README organizer block verbatim
+        working-directory: fresh-clone
+        run: |
+          awk '/<!-- organizer-start -->/{f=1;next} /<!-- organizer-end -->/{f=0} f' README.md \
+            | awk '/^```bash/{f=1;next} /^```/{f=0} f' > ../readme_block.sh
+          N=$(nproc); [ "$N" -lt 4 ] && sed -i "s/--cpus=4/--cpus=$N/g" ../readme_block.sh
+          echo "----- README block -----"; cat ../readme_block.sh; echo "------------------------"
+          bash -euxo pipefail ../readme_block.sh
+      - name: Check output
+        working-directory: fresh-clone
+        run: |
+          pip install -q -r requirements.txt
+          python scripts/check_predictions.py --input data/sample_check.csv --output data/predictions.csv
+          echo "### README-сценарий (свежий clone): OK — $(wc -l < data/predictions.csv) строк" >> "$GITHUB_STEP_SUMMARY"

@@ -165,7 +165,9 @@ def main(argv: list[str] | None = None) -> int:
         for i, j in enumerate(processing_order(rows), 1):
             if outputs[j]:
                 continue
+            t1 = time.perf_counter()
             outputs[j] = run_one(rows[j], gen, dbg)
+            print(f"[rec] id={rows[j][C.COL_ID]} t={time.perf_counter() - t1:.2f}s", file=sys.stderr)
             pend.append(j)
             if len(pend) >= C.CHECKPOINT_EVERY:
                 save_partial(partial, rows, outputs, pend)
