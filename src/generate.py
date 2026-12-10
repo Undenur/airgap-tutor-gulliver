@@ -128,6 +128,27 @@ def server_args(model: str | None = None, host: str = C.SERVER_HOST, port: int =
     ]
 
 
+def serves_model(url: str, model_path: str) -> bool:
+    """/props: на порту наш llama-server с нашей моделью?"""
+    try:
+        code, body = _http("GET", url + "/props", timeout=2.0)
+    except Exception:
+        return False
+    if code != 200 or not isinstance(body, dict):
+        return False
+    name = os.path.basename(str(body.get("model_path") or body.get("model") or ""))
+    return bool(name) and name == os.path.basename(model_path)
+
+
+def free_port(start: int) -> int:
+    import socket
+    for p in range(start, start + 50):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            if s.connect_ex((C.SERVER_HOST, p)) != 0:
+                return p
+    return start
+
+
 class LlamaServer:
     """Контекстный менеджер: поднимает сервер, если тот не запущен, и гасит в конце.
 
@@ -149,9 +170,13 @@ class LlamaServer:
         return self.proc.pid if self.proc else None
 
     def start(self) -> "LlamaServer":
-        if is_healthy(self.url):
-            return self
         model = self.model or C.model_path()
+        if is_healthy(self.url):
+            if serves_model(self.url, model):
+                return self
+            # на порту чужой сервер (или другая модель) — поднимаем свой на свободном порту
+            self.port = free_port(self.port + 1)
+            self.url = base_url(port=self.port)
         if not os.path.isfile(model):
             raise FileNotFoundError(f"Нет файла модели {model}: bash scripts/download_model.sh")
         args = server_args(model=model, port=self.port, extra=self.extra, **self.kw)

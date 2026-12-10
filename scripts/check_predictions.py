@@ -14,11 +14,19 @@ from src import config as C  # noqa: E402
 from src.dataio import read_records  # noqa: E402
 
 
-def load_outputs(path):
+def load_outputs(path, ids=None):
     if path.endswith(".jsonl"):
         with open(path, encoding="utf-8") as f:
-            return [(str(d.get(C.OUT_COL_ID)), {k: d.get(k) for k in C.OUT_KEYS}, d)
-                    for d in map(json.loads, filter(str.strip, f))]
+            rows = [json.loads(x) for x in f if x.strip()]
+        out = []
+        for i, d in enumerate(rows):
+            if isinstance(d.get(C.OUT_COL_JSON), dict):            # jsonl-nested
+                out.append((str(d.get(C.OUT_COL_ID)), d[C.OUT_COL_JSON], d))
+            elif C.OUT_COL_ID not in d:                             # jsonl3: ровно 3 ключа, порядок входа
+                out.append((ids[i] if ids and i < len(ids) else str(i), d, d))
+            else:
+                out.append((str(d.get(C.OUT_COL_ID)), {k: d.get(k) for k in C.OUT_KEYS}, d))
+        return out
     csv.field_size_limit(10 ** 8)
     with open(path, encoding="utf-8", newline="") as f:
         return [(r[C.OUT_COL_ID], json.loads(r[C.OUT_COL_JSON]), r) for r in csv.DictReader(f)]
@@ -30,7 +38,7 @@ def check(inp, out):
         return [f"нет файла {out}"]
     recs = read_records(inp)
     try:
-        outs = load_outputs(out)
+        outs = load_outputs(out, [str(r[C.COL_ID]) for r in recs])
     except Exception as e:  # noqa: BLE001
         return [f"не читается: {type(e).__name__}: {e}"]
     if len(outs) != len(recs):

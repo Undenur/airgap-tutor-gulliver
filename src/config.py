@@ -77,7 +77,14 @@ STEPS_JOINER = "\n"
 MIN_STEPS = 2
 MAX_STEPS = 4
 
-OUTPUT_FORMAT = os.environ.get("TUTOR_OUTPUT_FORMAT", "csv")  # "csv" | "jsonl"
+# Формат файла сдачи (флаг --format или TUTOR_OUTPUT_FORMAT):
+#   csv          — id + колонка OUT_COL_JSON со строкой JSON (по умолчанию для .csv)
+#   jsonl        — {"id": …, "diagnosis": …, "steps": …, "question": …}
+#   jsonl3       — ровно 3 ключа OUT_KEYS в строке, порядок строк = порядок входа
+#   jsonl-nested — {"id": …, "output": {3 ключа}}
+OUTPUT_FORMATS = ("csv", "jsonl", "jsonl3", "jsonl-nested")
+OUTPUT_FORMAT = os.environ.get("TUTOR_OUTPUT_FORMAT", "csv")
+CHECKPOINT_EVERY = 20       # predict.py: сброс промежуточных результатов на диск каждые N записей
 OUT_COL_ID = COL_ID
 OUT_COL_JSON = "output"     # в CSV: колонка со строкой JSON
 OUTPUT_ALSO_FLAT_COLUMNS = False  # дублировать поля отдельными колонками в CSV
