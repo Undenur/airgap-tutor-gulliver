@@ -120,6 +120,7 @@ def parse_text(text: str, hint: str = "") -> list[dict]:
             rec[C.COL_ID] = str(i)
         if not str(rec[C.COL_LANG]).strip():
             rec[C.COL_LANG] = detect_lang(rec[C.COL_TASK])
+        # неизвестная метка языка определяется по тексту в pipeline.record_lang
         out.append(rec)
     return out
 

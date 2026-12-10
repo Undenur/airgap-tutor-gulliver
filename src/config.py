@@ -21,7 +21,7 @@ COL_SUBJECT = "subject"
 COL_LANG = "language"
 
 INPUT_COLUMNS = [COL_ID, COL_TASK, COL_STUDENT, COL_CORRECT, COL_SUBJECT, COL_LANG]
-REQUIRED_COLUMNS = [COL_TASK, COL_STUDENT, COL_CORRECT]
+REQUIRED_COLUMNS = [COL_TASK, COL_STUDENT]   # нет колонки эталона → режим «без эталона» (нейтральные подсказки)
 # Синонимы заголовков входного файла (сравнение без регистра, «_»/«-»/«.» = пробел).
 # Порядок важен: сначала ищется точное совпадение по всем колонкам, потом вхождение.
 COLUMN_SYNONYMS = {

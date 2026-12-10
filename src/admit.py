@@ -57,8 +57,8 @@ def _serialize(f: dict) -> dict:
 
 
 def _lang(record: dict) -> str:
-    from .pipeline import map_lang
-    return map_lang(record.get(C.COL_LANG))
+    from .pipeline import record_lang
+    return record_lang(record)
 
 
 def check(record: dict, out: dict) -> list[str]:

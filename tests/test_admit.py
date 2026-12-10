@@ -248,3 +248,28 @@ def test_units_diag_with_false_law_replaced_by_template():
     tr = run_record(r, const("Д: Ученик перепутал порядок величин, а в формуле F = mg сила не зависит от массы."))
     d = tr.final[C.OUT_DIAGNOSIS]
     assert "F = mg" not in d and "не зависит" not in d and d.startswith("Ответ неверный:")
+
+
+# --- 10. данные организаторов
+def test_empty_reference_neutral_no_error_claim():
+    r = rec("Найдите 2 + 3.", "6", "")
+    out = predict_one(r, const("Д: Ученик ошибся в сложении."))
+    d = out[C.OUT_DIAGNOSIS].lower()
+    assert "неверн" not in d and "ошиб" not in d and "не совпадает" not in d and A.check(r, out) == []
+
+
+def test_missing_reference_column(tmp_path):
+    from src.dataio import read_records
+    p = tmp_path / "x.csv"
+    p.write_text("id,task,student_answer,subject,language\n1,Найдите 2+3.,6,математика,ru\n", encoding="utf-8")
+    recs = read_records(str(p))
+    out = predict_one(recs[0], const("Д: x"))
+    assert list(out) == C.OUT_KEYS and "неверн" not in out[C.OUT_DIAGNOSIS].lower()
+
+
+def test_unknown_lang_label_detected_from_text():
+    from src.pipeline import record_lang
+    r = rec("Дененің массасын табыңыз.", "5", "4", lang="kazakh-lang-xx")
+    assert record_lang(r) == C.LANG_KZ
+    r2 = rec("Найдите массу тела.", "5", "4", lang="???")
+    assert record_lang(r2) == C.LANG_RU

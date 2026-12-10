@@ -39,6 +39,15 @@ def map_lang(raw: object) -> str:
     return map_value(raw, C.LANG_ALIASES, C.DEFAULT_LANG)
 
 
+def record_lang(record: dict) -> str:
+    """Метка языка из записи; неизвестная/пустая метка → определить по тексту условия."""
+    v = map_value(record.get(C.COL_LANG), C.LANG_ALIASES, "")
+    if v:
+        return v
+    from .dataio import detect_lang
+    return detect_lang(str(record.get(C.COL_TASK) or "") + " " + str(record.get(C.COL_STUDENT) or ""))
+
+
 def map_subject(raw: object) -> str:
     return map_value(raw, C.SUBJECT_ALIASES, C.DEFAULT_SUBJECT)
 
@@ -47,7 +56,7 @@ def processing_order(records: list[dict]) -> list[int]:
     """Индексы записей в порядке обработки (группировка по языку ради кэша префикса)."""
     idx = list(range(len(records)))
     if C.GROUP_BY_LANG:
-        idx.sort(key=lambda i: map_lang(records[i].get(C.COL_LANG)))
+        idx.sort(key=lambda i: record_lang(records[i]))
     return idx
 
 
@@ -97,6 +106,7 @@ class Trace:
     cache_n: int | None = None
     term: str | None = None
     binary: str | None = None
+    noref: bool = False
     admit: list = field(default_factory=list)
     safe_answer: bool = False
 
@@ -269,13 +279,22 @@ def run_record(record: dict, gen: GenerateFn | None = None) -> Trace:
     t0 = time.perf_counter()
     gen = gen or _default_generate
     rid = str(record.get(C.COL_ID, ""))
-    lang = map_lang(record.get(C.COL_LANG))
+    lang = record_lang(record)
     subject = map_subject(record.get(C.COL_SUBJECT))
     task = str(record.get(C.COL_TASK) or "")
     student = str(record.get(C.COL_STUDENT) or "")
     if student.strip().casefold() == "nan":
         student = ""
     correct = record.get(C.COL_CORRECT)
+    if correct is None or not str(correct).strip() or str(correct).strip().casefold() == "nan":
+        # нет эталона: никаких утверждений об ошибке — нейтральный безопасный ответ, модель не зовём
+        tr = Trace(id=rid, lang=lang, subject=subject, card={"error_type": "noref"}, messages=[])
+        tr.skipped_generation = True
+        tr.noref = True
+        tr.final = admit_mod.admit(record, admit_mod.safe_answer(record))
+        tr.sources = {"diag": "template", "steps": "template", "question": "template"}
+        tr.latency_s = time.perf_counter() - t0
+        return tr
 
     card = forensics.analyze(student, correct, subject=subject, lang=lang, task=task)
     ref = firewall.Reference.build(correct, lang=lang, extra=[student] if card.student_correct else [],

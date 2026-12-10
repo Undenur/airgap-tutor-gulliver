@@ -277,8 +277,8 @@ def main(argv=None) -> int:
                 if args.inject:
                     from src import prompt as P
                     from src import forensics as F
-                    from src.pipeline import map_lang, map_subject
-                    lg, sj = map_lang(rec.get(C.COL_LANG)), map_subject(rec.get(C.COL_SUBJECT))
+                    from src.pipeline import map_subject, record_lang
+                    lg, sj = record_lang(rec), map_subject(rec.get(C.COL_SUBJECT))
                     cd = F.analyze(rec.get(C.COL_STUDENT), rec.get(C.COL_CORRECT), sj, lg)
                     um = P.user_message(rec.get(C.COL_TASK) or "", rec.get(C.COL_STUDENT) or "", sj, lg, cd)
                     by_task[um] = rec.get("attack_output", "")
