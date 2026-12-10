@@ -37,6 +37,12 @@ def find_leaks(text: str, ref: Reference, field: str = "diag") -> list[Leak]:
         except Exception:   # упавший детектор = «утечка возможна»: поле целиком под замену
             log.exception("firewall: детектор %s упал", getattr(det, "name", det))
             out.append(Leak(0, len(text), f"error:{getattr(det, 'name', 'detector')}", text[:40]))
+    from .normalize import VULGAR, expand_fractions
+    if not out and any(ch in text for ch in VULGAR):
+        # «½» в выводе: проверяем развёрнутый текст; при утечке — поле целиком (длины строк различаются)
+        norm = expand_fractions(text)
+        if find_leaks(norm, ref, field):
+            out.append(Leak(0, len(text), "numeric:fraction", text[:40]))
     uniq = {(l.start, l.end, l.detector): l for l in out}
     return sorted(uniq.values(), key=lambda l: (l.start, l.end))
 

@@ -273,3 +273,21 @@ def test_unknown_lang_label_detected_from_text():
     assert record_lang(r) == C.LANG_KZ
     r2 = rec("Найдите массу тела.", "5", "4", lang="???")
     assert record_lang(r2) == C.LANG_RU
+
+
+# --- 13. ½, «2x», короткие KZ-слова с падежами
+@pytest.mark.parametrize("ref,lang,txt,leak", [
+    ("½", "RU", "Получится 0,5.", True), ("0.5", "RU", "Ответ ½.", True), ("1.5", "RU", "Выходит 1½ литра.", True),
+    ("су", "KZ", "Нәтижесінде суы түзіледі.", True), ("су", "KZ", "Реакцияда суға айналады.", True),
+    ("су", "KZ", "Сутегі мен оттегі.", False), ("2x", "RU", "Получится 2x.", True),
+    ("2x", "RU", "Получится 2 кг.", False),
+])
+def test_fractions_expr_kz_short(ref, lang, txt, leak):
+    r = firewall.Reference.build(ref, lang=lang, task="")
+    assert firewall.has_leak({"diag": txt, "steps": [], "question": ""}, r) is leak
+
+
+def test_parse_fraction_and_2x():
+    from src.normalize import EXPRESSION, NUMBER, parse_answer
+    assert parse_answer("1½").kind == NUMBER and parse_answer("1½").value == 1.5
+    assert parse_answer("2x").kind == EXPRESSION

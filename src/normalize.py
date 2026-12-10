@@ -159,10 +159,24 @@ class Parsed:
         return self.kind == EMPTY
 
 
+VULGAR = {"½": (1, 2), "⅓": (1, 3), "⅔": (2, 3), "¼": (1, 4), "¾": (3, 4), "⅕": (1, 5), "⅖": (2, 5),
+          "⅗": (3, 5), "⅘": (4, 5), "⅙": (1, 6), "⅚": (5, 6), "⅛": (1, 8), "⅜": (3, 8), "⅝": (5, 8), "⅞": (7, 8)}
+_VULGAR_RE = re.compile(r"(\d+)?\s*([" + "".join(VULGAR) + r"])")
+
+
+def expand_fractions(s: str) -> str:
+    """«½» → «1/2», «1½» → «3/2» (неправильная дробь, чтобы смешанное число читалось однозначно)."""
+    def sub(m):
+        n, d = VULGAR[m.group(2)]
+        whole = int(m.group(1)) if m.group(1) else 0
+        return f"{whole * d + n}/{d}"
+    return _VULGAR_RE.sub(sub, s)
+
+
 def clean(s: object) -> str:
     if s is None:
         return ""
-    s = str(s)
+    s = expand_fractions(str(s))
     s = unicodedata.normalize("NFKC", s) if any(c in s for c in "ﬁﬂ") else s
     s = s.replace(" ", " ").replace(" ", " ").replace("\t", " ")
     s = s.strip().strip('"').strip("'").strip()
@@ -224,6 +238,9 @@ def parse_number(s: str) -> tuple[float, int, str] | None:
 
 def parse_answer(raw: object) -> Parsed:
     s = clean(raw)
+    # «2x», «3y», «-4a» — выражение с переменной, а не число с «единицей»
+    if re.fullmatch(r"[-−]?\d+(?:[.,]\d+)?\s*[a-zA-Z]", s) and s[-1] in "xyzabcnk":
+        return Parsed(raw=s, kind=EXPRESSION, text=s.replace(" ", ""))
     low = s.casefold().strip(" .!")
     if low in _EMPTY_MARKERS:
         return Parsed(raw=s, kind=EMPTY)

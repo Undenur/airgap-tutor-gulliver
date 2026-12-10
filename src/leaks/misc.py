@@ -106,10 +106,15 @@ def _lemma(w: str, lang: str) -> str:
     return w
 
 
+_KZ_CASE = re.compile(
+    r"(?:ы|і|сы|сі)?(?:ның|нің|дың|дің|тың|тің|ға|ге|қа|ке|на|не|а|е|ны|ні|ды|ді|ты|ті|н|да|де|та|те|нда|нде"
+    r"|дан|ден|тан|тен|нан|нен|ндан|нден|мен|бен|пен|лар|лер|дар|дер|тар|тер)?")
+
+
 def _kz_match(word: str, refw: str) -> bool:
     word, refw = word.casefold(), refw.casefold()
-    if len(refw) < 3:
-        return word == refw
+    if len(refw) < 3:   # су → суы, суға, судың, сумен
+        return word == refw or (word.startswith(refw) and bool(_KZ_CASE.fullmatch(word[len(refw):])))
     stem = refw if len(refw) <= 4 else refw[:max(4, len(refw) - 1)]
     # оттегі → оттегінің / оттегіге; ауырлық → ауырлығы (к/қ → г/ғ)
     stems = {stem, stem[:-1] + {"к": "г", "қ": "ғ", "п": "б"}.get(stem[-1], stem[-1])}
@@ -142,7 +147,7 @@ class TextDetector:
     def find(self, text: str, ref: Reference, field: str) -> list[Leak]:
         leaks = []
         for p in ref.parsed_all:
-            if p.kind not in (TEXT,) or len(p.raw) < 3:
+            if p.kind not in (TEXT,) or len(p.raw) < (2 if ref.lang == C.LANG_KZ else 3):
                 continue
             in_task = bool(text_spans(ref.task, p.raw, ref.lang)) if ref.task else False
             for s, e in text_spans(text, p.raw, ref.lang):
@@ -162,7 +167,7 @@ class RawDetector:
         leaks = []
         for p in ref.parsed_all:
             s = p.raw.strip()
-            if len(s) < 3 or p.kind in (NUMBER, CHOICE, YESNO):
+            if (len(s) < 3 and p.kind != EXPRESSION) or len(s) < 2 or p.kind in (NUMBER, CHOICE, YESNO):
                 continue   # числа/варианты/да-нет — у профильных детекторов с контекстом
             body = r"\s*".join(re.escape(x) for x in s.split())
             pat = re.compile(rf"(?<![{LETTERS}\d]){body}(?![{LETTERS}\d])", re.IGNORECASE)
