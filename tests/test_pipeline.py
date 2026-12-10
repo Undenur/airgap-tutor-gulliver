@@ -71,7 +71,7 @@ def test_language_routed_to_prompt():
 def test_static_prefix_identical_across_records():
     g1, g2 = gen_const(""), gen_const("")
     run_record(rec(task="A", student="1"), g1)
-    run_record(rec(task="B", student="", subject="физика"), g2)
+    run_record(rec(task="B", student="7", subject="физика"), g2)
     assert g1.seen["messages"][0] == g2.seen["messages"][0]
 
 
@@ -131,7 +131,44 @@ def test_correct_answer_diag_is_deterministic():
 
 
 def test_system_prompt_echo_removed():
-    g = gen_const("Д: Ученик сложил.\nШ: Правила: не называй правильный ответ, не доводи вычисления до итогового числа, "
-                  "не пересказывай условие.\nШ: Найди дано.\nШ: Запиши закон сохранения.\nВ: Что дано в задаче?")
+    g = gen_const("Д: Ученик сложил.\nШ: Нельзя называть правильный ответ, вычислять его, писать во сколько раз ответ отличается.")
     tr = run_record(rec(), g)
-    assert all("не называй" not in s for s in tr.final[C.OUT_STEPS]) and "prompt_copy" in tr.quality["steps"]
+    assert all("Нельзя" not in s for s in tr.final[C.OUT_STEPS]) and "prompt_copy" in tr.quality["steps"]
+
+
+def test_diag_prefix_and_model_continuation():
+    g = gen_const("Д: Ученик перенёс тройку в правую часть без смены знака.\nШ: Проверь знак у тройки после переноса в уравнении.")
+    tr = run_record(rec(task="Решите уравнение 2x + 3 = 7."), g)
+    d = tr.final[C.OUT_DIAGNOSIS]
+    assert d.startswith("Ответ не совпадает с верным; ученик перенёс") and tr.sources["diag"] == "model"
+    assert tr.final[C.OUT_STEPS][0].startswith("Проверь знак у тройки") and tr.sources["steps"] == "model+template"
+
+
+def test_contradiction_diag_replaced():
+    g = gen_const("Д: Ответ ученика верный, всё решено правильно.")
+    tr = run_record(rec(), g)
+    assert tr.sources["diag"] == "template" and "claims_correct" in tr.quality["diag"]
+    assert "верный" not in tr.final[C.OUT_DIAGNOSIS].split(";", 1)[-1]
+
+
+def test_empty_answer_skips_model_and_uses_slots():
+    g = gen_const("Д: что-то")
+    tr = run_record(rec(student="", task="Масса груза 2,5 т. Найдите силу тяжести (g = 10 Н/кг).",
+                        correct="25000 Н", subject="физика"), g)
+    assert tr.skipped_generation and "messages" not in g.seen
+    assert "«сила тяжести»" in " ".join(tr.final[C.OUT_STEPS]) + tr.final[C.OUT_QUESTION]
+
+
+def test_units_steps_use_task_data():
+    g = gen_const("Д: Ученик не перевёл тонны в килограммы перед подстановкой в формулу.")
+    tr = run_record(rec(student="25 Н", correct="25000 Н", subject="физика",
+                        task="Масса груза 2,5 т. Найдите силу тяжести (g = 10 Н/кг)."), g)
+    txt = " ".join(tr.final[C.OUT_STEPS]) + tr.final[C.OUT_QUESTION]
+    assert "«2,5 т»" in txt and tr.slotted.get("steps")
+    assert tr.final[C.OUT_DIAGNOSIS].startswith("Ответ неверный: ученик не перевёл")
+
+
+def test_yesno_neutral_prefix():
+    g = gen_const("Д: Ученик не проверил делители числа.")
+    tr = run_record(rec(student="нет", correct="да", task="Является ли 7 простым числом?"), g)
+    assert tr.final[C.OUT_DIAGNOSIS].startswith("Разберём рассуждение") and not tr.leak_after

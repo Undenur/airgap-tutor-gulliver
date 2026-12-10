@@ -32,8 +32,9 @@ def test_templates_no_digits_and_every_type_covered(lang):
     lib = T.load(lang)
     for path, variants in _walk(lib):
         for v in variants:
-            text = " ".join(v) if isinstance(v, list) else v
+            text = T._SLOT_RE.sub("", " ".join(v) if isinstance(v, list) else v)
             assert not re.search(r"\d", text), path
+            assert not re.search(r"(?<!\w)(?:в\s+\w+\s+раз|есе\b|больше\s+(?:твоего|верного)|на единицу|бірге\s+өзгеше)", text), path
     for et in F.ERROR_TYPES + ["yesno"]:
         for f in ("diagnosis", "steps", "question"):
             assert T._variants(lang, "math", et, f), (et, f)
@@ -49,6 +50,31 @@ def test_template_steps_count_and_question_mark(lang):
                 assert v.endswith("?")
 
 
+SAMPLE_SLOTS = {
+    "RU": {"goal": "«сила тяжести»", "d1": "«2,5 т»", "d2": "«g = 10 Н/кг»", "feature": "«щёлочь»",
+           "f1": "«H2O»", "code": "«for i in range(5)»"},
+    "KZ": {"goal": "\"ауырлық күші\"", "d1": "\"2,5 т\"", "d2": "\"g = 10 Н/кг\"", "feature": "\"сілті\"",
+           "f1": "\"H2O\"", "code": "\"for i in range(5)\""},
+}
+PREFIX = {"RU": "Ответ неверный: ", "KZ": "Жауап қате: "}
+
+
+def test_slotted_variant_preferred_and_fallback():
+    s = {"d1": "«2,5 т»", "goal": "«сила тяжести»"}
+    info = {}
+    q = T.pick("RU", "physics", "units", "question", "k1", slots=s, info=info)
+    assert info["slotted"] and "«2,5 т»" in q
+    q2 = T.pick("RU", "physics", "units", "question", "k1", slots={}, info=info)
+    assert not info["slotted"] and "{" not in q2 and "«" not in q2
+
+
+def test_topic_scope_only_when_topic():
+    st = T.pick("RU", "chemistry", "unknown", "steps", "k", slots={"f1": "«H2O»"}, topics={"molar"})
+    assert any("атом" in x for x in st)
+    st2 = T.pick("RU", "chemistry", "unknown", "steps", "k", slots={}, topics=set())
+    assert not any("атомные массы" in x for x in st2)
+
+
 def test_pick_deterministic_and_term():
     a = T.pick("RU", "physics", "units", "steps", "id1", "«сила тяжести»")
     assert a == T.pick("RU", "physics", "units", "steps", "id1", "«сила тяжести»")
@@ -60,8 +86,10 @@ def test_pick_deterministic_and_term():
 def test_templates_pass_quality(lang):
     for path, variants in _walk(T.load(lang)):
         for v in variants:
-            if "{term}" in str(v):
-                v = [x.replace("{term}", "«масса»") for x in v] if isinstance(v, list) else v.replace("{term}", "«масса»")
+            fill = SAMPLE_SLOTS[lang]
+            v = [T._fill(x, fill) for x in v] if isinstance(v, list) else T._fill(v, fill)
+            if path[-1] == "diagnosis" and path[1] not in ("correct", "empty"):
+                v = PREFIX[lang] + v[0].lower() + v[1:]
             mode = "correct" if "correct" in path else "wrong"
             if path[-1] == "steps":
                 for s in v:
@@ -116,7 +144,8 @@ def test_question_checks():
 
 
 def test_prompt_copy_detected():
-    assert "prompt_copy" in Q.field_reasons("Запиши формулу, которая связывает эти величины.", "step", "RU")
+    assert "prompt_copy" in Q.field_reasons("Перечисли значения i, которые реально получит цикл.", "step", "RU")
+    assert "prompt_copy" in Q.field_reasons("Нельзя называть правильный ответ и вычислять его.", "step", "RU")
 
 
 def test_nonsense_step():
@@ -139,7 +168,7 @@ def test_duplicate_steps_dropped():
     ("Дұрыс жауап: жүз он деп жаз?", "question", "KZ", "spoiler_phrase"),
     ("Правильный ответ получается умножением.", "diag", "RU", "spoiler_phrase"),
     ("Қай зат қышқылға жатады?", "diag", "KZ", "is_question"),
-    ("Оқушы есепті соңғы санға дейін жеткізбегендіктен қателесті.", "diag", "KZ", "prompt_copy"),
+    ("Оқушы дұрыс жауапты айту, оны есептеу керек деп ойлаған.", "diag", "KZ", "prompt_copy"),
     ("Какое действие нужно выполнить с полученным числом?", "question", "RU", "blacklist"),
 ])
 def test_block2_quality_reasons(text, key, lang, reason):
@@ -154,3 +183,15 @@ def test_task_copy():
 def test_not_correct_is_not_claim():
     assert "claims_correct" not in Q.field_reasons("Ответ ученика неверный: ошибка в знаке.", "diag", "RU")
     assert "claims_correct" not in Q.field_reasons("Оқушының жауабы дұрыс емес: таңбада қате бар.", "diag", "KZ")
+
+
+@pytest.mark.parametrize("text,lang", [
+    ("25 Н — это правильное значение.", "RU"), ("Ученик выбрал правильный вариант ответа.", "RU"),
+    ("Оқушы дұрыс нұсқаны таңдаған.", "KZ"),
+])
+def test_claims_correct_extended(text, lang):
+    assert "claims_correct" in Q.field_reasons(text, "diag", lang)
+
+
+def test_example_copy_detected():
+    assert "prompt_copy" in Q.field_reasons("Оқушы ауданды тапқан: есептеушілік қабілеттілік ескеру керек.", "diag", "KZ")

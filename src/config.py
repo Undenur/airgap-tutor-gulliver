@@ -133,7 +133,7 @@ SERVER_HEALTH_INTERVAL_S = 0.25
 # --------------------------------------------------------------------------
 # Генерация
 # --------------------------------------------------------------------------
-GEN_MAX_TOKENS = 200
+GEN_MAX_TOKENS = int(os.environ.get("TUTOR_MAX_TOKENS", "80"))   # Блок 3: модель пишет только диагноз (+1 шаг)
 GEN_TEMPERATURE = 0.2
 GEN_TOP_P = 0.9
 GEN_TOP_K = 20
@@ -145,13 +145,13 @@ REQUEST_TIMEOUT_S = 60
 # чтобы уложиться в TIME_BUDGET_S от начала записи; недостающие поля — из шаблонов.
 TIME_BUDGET_S = float(os.environ.get("TUTOR_BUDGET", "8.0"))
 REGEN_BUDGET_S = 4.0   # перегенерация (Файрвол/качество) — только если прошло меньше
-REGEN_MAX_TOKENS = 140
+REGEN_MAX_TOKENS = 70
 # GBNF-грамматика формата Д/Ш×(2–4)/В: модель физически не может выдать мусор,
 # а генерация заканчивается сразу после вопроса (экономия токенов).
 GEN_USE_GRAMMAR = os.environ.get("TUTOR_GRAMMAR", "1") == "1"
 GRAMMAR_MAX_STEPS = 3          # грамматика разрешает MIN_STEPS..это (≤ MAX_STEPS)
-GRAMMAR_DIAG_CHARS = (10, 220)  # длины строк в символах
-GRAMMAR_STEP_CHARS = (8, 160)
+GRAMMAR_DIAG_CHARS = (20, 230)  # длины строк в символах
+GRAMMAR_STEP_CHARS = (15, 160)
 GRAMMAR_QUESTION_CHARS = (8, 160)
 PROMPT_WITH_EXAMPLE = os.environ.get("TUTOR_EXAMPLE", "1") == "1"
 # Стоп после блока вопроса: модель обычно начинает новую запись / повтор.

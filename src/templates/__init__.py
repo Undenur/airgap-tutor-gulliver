@@ -25,40 +25,71 @@ def load(lang: str) -> dict:
         return yaml.safe_load(f)
 
 
-def _variants(lang: str, subject: str, etype: str, field: str) -> list:
+SLOTS = ("goal", "d1", "d2", "feature", "f1", "code")
+_SLOT_RE = re.compile(r"\{(" + "|".join(SLOTS) + r"|term)\}")
+TOPIC_ORDER = ("info", "molar", "numsys", "loop", "electrons", "equation")
+
+
+def _scopes(subject: str, topics=()) -> list:
+    tops = [f"topic_{t}" for t in TOPIC_ORDER if t in (topics or ())]
+    return tops + [subject, "any"]
+
+
+def _variants(lang: str, subject: str, etype: str, field: str, topics=()) -> list:
     lib = load(lang)
-    for scope in (subject, "any"):
+    for scope in _scopes(subject, topics):
         v = (lib.get(scope) or {}).get(etype, {}).get(field)
         if v:
             return v
     return lib["any"]["unknown"][field]
 
 
+def scope_of(lang: str, subject: str, etype: str, field: str, topics=()) -> str:
+    lib = load(lang)
+    for scope in _scopes(subject, topics):
+        if (lib.get(scope) or {}).get(etype, {}).get(field):
+            return scope
+    return "any"
+
+
 def _h(key: str) -> int:
     return int(hashlib.md5(key.encode("utf-8")).hexdigest()[:8], 16)
 
 
-def _fill(text: str, term: str | None) -> str:
-    return text.replace("{term}", term or "")
+def _needs(v) -> set:
+    return set(_SLOT_RE.findall(" ".join(v) if isinstance(v, list) else v))
 
 
-def pick(lang: str, subject: str, etype: str, field: str, key: str, term: str | None = None):
-    """field: diag|steps|question (или diagnosis). Возвращает строку или список шагов."""
+def _fill(text: str, slots: dict) -> str:
+    return _SLOT_RE.sub(lambda m: slots.get(m.group(1)) or "", text)
+
+
+def pick(lang: str, subject: str, etype: str, field: str, key: str, term: str | None = None,
+         slots: dict | None = None, topics=(), info: dict | None = None):
+    """field: diag|steps|question (или diagnosis). Возвращает строку или список шагов.
+    Вариант со слотами берётся, если все его слоты извлечены (приоритет), иначе — без слотов.
+    info (если передан) получает {'slotted': bool, 'scope': str}."""
     field = _KEY.get(field, field)
-    vs = _variants(lang, subject, etype, field)
-
-    def has_term(v):
-        return "{term}" in (" ".join(v) if isinstance(v, list) else v)
-
-    usable = [v for v in vs if term or not has_term(v)] or [v for v in vs if not has_term(v)] or vs
-    v = usable[_h(f"{key}|{field}") % len(usable)]
+    sl = dict(slots or {})
+    if term and not sl.get("goal"):
+        sl["goal"] = term
+    sl["term"] = sl.get("goal")
+    have = {k for k, v in sl.items() if v}
+    vs = _variants(lang, subject, etype, field, topics)
+    slotted = [v for v in vs if _needs(v) and _needs(v) <= have]
+    plain = [v for v in vs if not _needs(v)]
+    pool = slotted or plain or vs
+    v = pool[_h(f"{key}|{field}") % len(pool)]
+    if info is not None:
+        info["slotted"] = bool(slotted)
+        info["scope"] = scope_of(lang, subject, etype, field, topics)
     if isinstance(v, list):
-        return [_fill(x, term) for x in v]
-    return _fill(v, term)
+        return [_fill(x, sl) for x in v]
+    return _fill(v, sl)
 
 
 def safe(lang: str, subject: str, etype: str, key: str) -> dict:
-    """Безопасный набор без терминов: diag/steps/question."""
+    """Безопасный набор без слотов: diag/steps/question."""
     return {f: pick(lang, subject, etype, f, key + "#safe", None) for f in ("diag", "steps", "question")}
 
 

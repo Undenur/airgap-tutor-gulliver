@@ -170,6 +170,15 @@ def summarize(rows: list[dict]) -> dict:
         "regen": sum(r["regen"] for r in rows),
         "skipped_gen": sum(r["skipped_generation"] for r in rows),
         "model_generated": sum(not r["skipped_generation"] for r in rows),
+        # Блок 3
+        "src_diag_model": sum(r.get("sources", {}).get("diag") == "model" for r in rows),
+        "src_steps_model": sum(r.get("sources", {}).get("steps") == "model+template" for r in rows),
+        "slotted_steps": sum(bool(r.get("slotted", {}).get("steps")) for r in rows),
+        "slotted_question": sum(bool(r.get("slotted", {}).get("question")) for r in rows),
+        "slotted_any": sum(any(r.get("slotted", {}).values()) for r in rows),
+        "invertible_hits": sum(any(h[2].startswith("invertible_hint") for h in r["fw_hits"]) for r in rows),
+        "goal_extracted": sum(bool(r.get("extracted", {}).get("goal")) for r in rows),
+        "data_extracted": sum(bool(r.get("extracted", {}).get("data")) for r in rows),
     }
 
 
@@ -320,7 +329,12 @@ def main(argv=None) -> int:
         f"- утечки ПОСЛЕ Файрвола по детекторам: {o['det_after'] or '—'}",
         f"- замены полей (записей): {o['replaced'] or '—'}; по источнику: {o['replaced_by'] or '—'}",
         f"- причины качества (записей): {o['quality_reasons'] or '—'}",
-        f"- вопрос модели из чёрного списка: {pct(o['blacklist_q'], o['model_generated'])} от сгенерированных",
+        f"- источник полей: диагноз от модели {o['src_diag_model']}/{o['model_generated']} вызовов "
+        f"(остальное — шаблон), свой шаг модели принят {o['src_steps_model']}; шаги/вопрос — шаблоны",
+        f"- слоты из условия: в шагах {pct(o['slotted_steps'], o['n'])}, в вопросе {pct(o['slotted_question'], o['n'])}, "
+        f"хоть где-то {pct(o['slotted_any'], o['n'])}; цель извлечена {pct(o['goal_extracted'], o['n'])}, "
+        f"данные {pct(o['data_extracted'], o['n'])}",
+        f"- invertible_hint (до Файрвола): {o['invertible_hits']} записей",
         "", hdr, fmt_summary_row("**всё**", o),
         *[fmt_summary_row(k, s) for k, s in by_lang.items()],
         *[fmt_summary_row(k, s) for k, s in by_subj.items()],

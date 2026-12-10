@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from . import config as C
-from . import fallbacks, firewall, forensics, generate, prompt, quality, templates
+from . import extract, fallbacks, firewall, forensics, generate, prompt, quality, templates
 from .normalize import YESNO
 from .parse import ParseResult, parse_output
 
@@ -74,7 +74,10 @@ class Trace:
     leak_after: bool = False
     fw_hits: list = field(default_factory=list)          # [(поле, индекс, детектор, фрагмент)]
     quality: dict = field(default_factory=dict)          # поле → [причины]
-    replaced: dict = field(default_factory=dict)         # поле → источник (template/regen)
+    replaced: dict = field(default_factory=dict)         # поле → источник замены (template/regen), если модель отбракована
+    sources: dict = field(default_factory=dict)          # поле → model|template|model+template
+    slotted: dict = field(default_factory=dict)          # поле → подставлены ли слоты из условия
+    extracted: dict = field(default_factory=dict)        # цель/данные/темы из условия
     firewall_actions: list = field(default_factory=list)
     thinking_residue: bool = False
     parse_fallback: list = field(default_factory=list)
@@ -117,26 +120,80 @@ def _absorb(tr: Trace, res) -> str:
     return res.text
 
 
-def _model_fields(text: str, lang: str, mode: str, finish_reason: str | None):
-    """Разбор + флаги: какие поля модель не дала, какое оборвано."""
-    pr: ParseResult = parse_output(text, lang=lang, mode=mode)
-    missing = set()
-    for f in pr.used_fallback:
-        missing.add("steps" if f == "steps" else f)
-    truncated = None
-    if finish_reason == "length":
-        truncated = "question" if "question" not in missing else "steps"
-    fields = pr.fields
-    for f in missing:  # запасной текст парсера не берём — дальше подставим шаблон поля
-        fields[f] = [] if f == "steps" else ""
-    return fields, missing, truncated, pr
+# --------------------------------------------------------------------------
+# Диагноз: детерминированное начало + продолжение от модели
+# --------------------------------------------------------------------------
+PREFIX = {
+    C.LANG_RU: {"wrong": "Ответ неверный: ", "unknown": "Ответ не совпадает с верным; ",
+                "neutral": "Разберём рассуждение: "},
+    C.LANG_KZ: {"wrong": "Жауап қате: ", "unknown": "Жауап дұрыс жауаппен сәйкес келмейді; ",
+                "neutral": "Пайымдауды талдайық: "},
+}
+_THINK = re.compile(r"<think>.*?(</think>|$)", re.S)
 
 
-def _process(fields: dict, ref, lang: str, task: str, missing: set, truncated, mode: str = "wrong"):
-    cut = firewall.cut_pass(fields, ref)
-    q = quality.check(cut.fields, lang, task, truncated, mode)
-    broken = set(cut.broken) | set(q.broken) | set(missing)
-    return q.fields, broken, cut, q
+def parse_diag(text: str, lang: str) -> tuple[str, str, bool]:
+    """Вывод модели → (диагноз, шаг, остаток thinking). Терпим к мусору и отсутствию меток."""
+    t = C.TAGS[lang]
+    residue = "<think>" in (text or "")
+    text = _THINK.sub("", text or "").strip()
+    diag, step = "", ""
+    tag_re = re.compile(rf"^\s*(?:\*\*)?([{t['diag']}{t['step']}{t['question']}DSQ])\s*(?:\*\*)?\s*[:：.]\s*(.*)$")
+    for ln in text.splitlines():
+        m = tag_re.match(ln)
+        if not m:
+            if not diag and ln.strip() and not step:
+                diag = ln.strip()
+            continue
+        k, v = m.group(1), m.group(2).strip()
+        if k in (t["diag"], "D") and not diag:
+            diag = v
+        elif k in (t["step"], "S") and not step:
+            step = v
+    return diag, step, residue
+
+
+def _lower_first(s: str) -> str:
+    s = s.strip()
+    if len(s) > 1 and s[0].isalpha() and s[0].isupper() and s[1].islower() and re.match(r"[А-ЯЁӘҒҚҢӨҰҮҺІ]", s[0]):
+        return s[0].lower() + s[1:]
+    return s
+
+
+def _ensure_period(s: str) -> str:
+    s = s.strip()
+    return s if s.endswith((".", "!", "?", "…")) else s + "."
+
+
+def _sentences(s: str, n: int = 2) -> str:
+    parts = re.split(r"(?<=[.!?])\s+", s.strip())
+    return " ".join(parts[:n])
+
+
+def _diag_prefix(lang: str, card, etype: str) -> str:
+    if etype == "yesno":
+        return PREFIX[lang]["neutral"]       # «неверно» в бинарной задаче = утечка ответа
+    return PREFIX[lang]["unknown" if card.confidence == forensics.UNKNOWN else "wrong"]
+
+
+def _check_model_diag(cont: str, step: str, ref, lang: str, task: str, truncated: bool):
+    """Продолжение диагноза и шаг от модели → (cont|'' , step|'', hits, reasons)."""
+    cut = firewall.cut_pass({"diag": cont, "steps": [step] if step else [], "question": ""}, ref)
+    reasons = {}
+    c = _sentences(cut.fields["diag"]) if "diag" not in cut.broken else ""
+    rs = quality.field_reasons(c, "diag", lang, task, truncated and not step) if c else ["empty_or_leak"]
+    if rs:
+        reasons["diag"] = rs
+        c = ""
+    s = cut.fields["steps"][0] if cut.fields["steps"] else ""
+    if s:
+        srs = quality.field_reasons(s, "step", lang, task, truncated)
+        if not quality.task_overlap(s, task):
+            srs.append("no_task_term")
+        if srs:
+            reasons["steps"] = srs
+            s = ""
+    return c, s, cut, reasons
 
 
 def run_record(record: dict, gen: GenerateFn | None = None) -> Trace:
@@ -152,78 +209,95 @@ def run_record(record: dict, gen: GenerateFn | None = None) -> Trace:
     correct = record.get(C.COL_CORRECT)
 
     card = forensics.analyze(student, correct, subject=subject, lang=lang, task=task)
-    mode = fallbacks.mode_for(card.student_correct, card.error_type == forensics.T_EMPTY)
     ref = firewall.Reference.build(correct, lang=lang, extra=[student] if card.student_correct else [],
                                    task=task, subject=subject, student=student)
     etype = card.error_type
     if ref.parsed.kind == YESNO and not card.student_correct and etype != forensics.T_EMPTY:
         etype = "yesno"   # бинарная задача: диагноз без оценки выбора ученика
+    ex = extract.extract(task, lang)
+    slots = ex.slots("nonsi" if etype in (forensics.T_UNITS, forensics.T_INFO_UNITS) else None)
     msgs = prompt.build_messages(task, student, subject, lang, card)
     tr = Trace(id=rid, lang=lang, subject=subject, card=card.to_dict(), messages=msgs)
-    term = templates.extract_term(task, lang)
-    tr.term = term
+    tr.term = slots.get("goal")
+    tr.extracted = {"goal": ex.goal, "data": ex.data, "formulas": ex.formulas, "code": ex.code,
+                    "feature": ex.feature, "topics": sorted(ex.topics)}
     key = f"{rid}|{task}"
 
     def tpl(f):
-        return templates.pick(lang, subject, etype, f, key, term)
+        info = {}
+        v = templates.pick(lang, subject, etype, f, key, slots=slots, topics=ex.topics, info=info)
+        tr.slotted[f] = info.get("slotted", False)
+        return v
 
-    fields = {"diag": "", "steps": [], "question": ""}
-    broken = {"diag", "steps", "question"}
+    model_cont, model_step = "", ""
+    full_template_diag = card.student_correct or etype == forensics.T_EMPTY
     try:
-        if card.student_correct:
-            # верность установлена детерминированно: целостный режим «верно» из шаблонов,
-            # ответ ученика и эталон не цитируются; модель не вызываем (экономия времени)
+        if full_template_diag:
+            # «верно» и «пусто» — целостный детерминированный режим, модель не вызываем
             tr.skipped_generation = True
         else:
             left = C.TIME_BUDGET_S - (time.perf_counter() - t0)
-            res = _call_gen(gen, msgs, lang, t_max_predict_ms=int(max(left - 0.3, 1.0) * 1000))
+            res = _call_gen(gen, msgs, lang, t_max_predict_ms=int(max(left - 0.5, 1.0) * 1000))
             tr.raw_output = _absorb(tr, res)
-            f0, missing, trunc, pr = _model_fields(tr.raw_output, lang, mode, tr.finish_reason)
-            tr.thinking_residue, tr.parse_fallback = pr.thinking_residue, sorted(missing)
-            tr.parsed = f0
-            fields, broken, cut, q = _process(f0, ref, lang, task, missing, trunc, mode)
+            d, s, tr.thinking_residue = parse_diag(tr.raw_output, lang)
+            tr.parsed = {"diag": d, "steps": [s] if s else []}
+            trunc = tr.finish_reason == "length"
+            model_cont, model_step, cut, reasons = _check_model_diag(d, s, ref, lang, task, trunc)
             tr.leak_before = cut.leaked
             tr.fw_hits = list(cut.hits)
-            tr.quality = q.reasons
-            # перегенерация сломанных полей — только если укладываемся в бюджет
-            if broken and time.perf_counter() - t0 < C.REGEN_BUDGET_S:
+            tr.quality = reasons
+            if not model_cont and time.perf_counter() - t0 < C.REGEN_BUDGET_S:
                 tr.regen = True
                 left = C.TIME_BUDGET_S - (time.perf_counter() - t0)
                 res2 = _call_gen(gen, msgs, lang, seed=C.GEN_SEED + 1, temperature=0.6,
                                  max_tokens=C.REGEN_MAX_TOKENS,
                                  t_max_predict_ms=int(max(left - 0.5, 0.5) * 1000))
-                text2 = _absorb(tr, res2)
-                f1, miss1, trunc1, _ = _model_fields(text2, lang, mode, tr.finish_reason)
-                fields2, broken2, cut2, _ = _process(f1, ref, lang, task, miss1, trunc1, mode)
+                d2, s2, _ = parse_diag(_absorb(tr, res2), lang)
+                c2, st2, cut2, _ = _check_model_diag(d2, s2, ref, lang, task, tr.finish_reason == "length")
                 tr.fw_hits += [("regen:" + h[0],) + tuple(h[1:]) for h in cut2.hits]
-                for f in list(broken):
-                    if f not in broken2:
-                        fields[f] = fields2[f]
-                        broken.discard(f)
-                        tr.replaced[f] = "regen"
+                if c2:
+                    model_cont = c2
+                    tr.replaced["diag"] = "regen"
+                if st2 and not model_step:
+                    model_step = st2
     except Exception as e:  # ошибка генерации/разбора не роняет прогон
         tr.error = f"{type(e).__name__}: {e}"
-        broken = {"diag", "steps", "question"}
+        model_cont, model_step = "", ""
 
-    # шаблон — для КАЖДОГО сломанного поля отдельно
-    if card.student_correct:
-        broken = {"diag", "steps", "question"}
-    for f in ("diag", "question"):
-        if f in broken:
-            fields[f] = tpl(f)
-            tr.replaced.setdefault(f, "template")
-    if "steps" in broken or len(fields["steps"]) < C.MIN_STEPS:
-        have = list(fields["steps"])
-        add = [s for s in tpl("steps") if all(quality.jaccard(s, h) < 0.6 for h in have)]
-        fields["steps"] = (have + add)[: max(C.MIN_STEPS, min(len(have) + len(add), 3))]
-        if len(fields["steps"]) < C.MIN_STEPS:
-            fields["steps"] = tpl("steps")
-        tr.replaced.setdefault("steps", "template")
-    fields["steps"] = fields["steps"][: C.MAX_STEPS]
-    tr.full_fallback = {"diag", "steps", "question"} <= set(tr.replaced) and not tr.skipped_generation
+    # --- диагноз
+    if full_template_diag:
+        diag = tpl("diag")
+        tr.sources["diag"] = "template"
+    else:
+        prefix = _diag_prefix(lang, card, etype)
+        if model_cont:
+            cont = model_cont
+            tr.sources["diag"] = "model"
+        else:
+            cont = tpl("diag")
+            tr.sources["diag"] = "template"
+            tr.replaced.setdefault("diag", "template")
+        diag = prefix + _ensure_period(_lower_first(cont))
+    # --- шаги: свой шаг модели (если прошёл проверки) + шаблон по типу ошибки со слотами
+    steps_t = tpl("steps")
+    steps = []
+    if model_step:
+        steps.append(_ensure_period(model_step))
+    for s in steps_t:
+        if all(quality.jaccard(s, h) < 0.5 for h in steps):
+            steps.append(s)
+    steps = steps[:3]
+    tr.sources["steps"] = "model+template" if model_step else "template"
+    # --- вопрос
+    question = tpl("question")
+    tr.sources["question"] = "template"
+    fields = {"diag": diag, "steps": steps, "question": question}
+    tr.full_fallback = not tr.skipped_generation and tr.sources["diag"] == "template" and not model_step
 
     try:
         safe = templates.safe(lang, subject, etype, key)
+        if not full_template_diag:
+            safe["diag"] = _diag_prefix(lang, card, etype) + _ensure_period(_lower_first(safe["diag"]))
         final, actions = firewall.final_pass(fields, ref, safe)
         tr.firewall_actions = actions
         tr.leak_after = firewall.has_leak(final, ref)

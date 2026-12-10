@@ -152,8 +152,14 @@ def goal_kz(task: str) -> str | None:
     return None
 
 
+GENERIC_GOALS = {"число", "значение", "ответ", "вещество", "газ", "сан", "мәні", "мән", "зат", "жауап",
+                 "результат", "нәтиже", "x", "икс"}
+
+
 def goal(task: str, lang: str) -> str | None:
     g = goal_kz(task) if lang == C.LANG_KZ else goal_ru(task)
+    if g and g.casefold() in GENERIC_GOALS:
+        return None
     if g and (len(g) < 3 or len(g) > 60):
         return None
     return g
