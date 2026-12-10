@@ -170,18 +170,45 @@ def _sentences(s: str, n: int = 2) -> str:
     return " ".join(parts[:n])
 
 
+# Диагноз модели должен говорить о том же, что нашёл Криминалист (при уверенной карточке).
+CONSISTENT = {
+    forensics.T_UNITS: r"единиц|перев|кило|грамм|тонн|метр|санти|милли|секунд|минут|час|порядок|приставк|бірлік|аудар|қосымша|шама",
+    forensics.T_INFO_UNITS: r"бит|байт|кило|мега|единиц|бірлік|қосымша",
+    forensics.T_COEF: r"множит|коэффициент|формул|дважды|половин|көбейткіш|формула|коэффициент",
+    forensics.T_RECIP: r"дел|числит|знаменат|обратн|перевёрн|бөл|алым|кері",
+    forensics.T_ROUND: r"округл|точност|дөңгелек|дәлдік",
+    forensics.T_OFF_BY_ONE: r"границ|последн|крайн|включ|range|цикл|счёт|счет|шекара|соңғы|шеткі|санау",
+}
+
+
+def consistent(cont: str, etype: str, card) -> bool:
+    pat = CONSISTENT.get(etype)
+    if not pat or card.confidence == forensics.UNKNOWN:
+        return True
+    return bool(re.search(pat, cont, re.IGNORECASE))
+
+
+def _join_diag(prefix: str, cont: str) -> str:
+    cont = _ensure_period(_lower_first(cont))
+    if prefix.rstrip().endswith(":"):
+        cont = cont.replace(": ", " — ", 1)   # не два двоеточия подряд
+    return prefix + cont
+
+
 def _diag_prefix(lang: str, card, etype: str) -> str:
     if etype == "yesno":
         return PREFIX[lang]["neutral"]       # «неверно» в бинарной задаче = утечка ответа
     return PREFIX[lang]["unknown" if card.confidence == forensics.UNKNOWN else "wrong"]
 
 
-def _check_model_diag(cont: str, step: str, ref, lang: str, task: str, truncated: bool):
+def _check_model_diag(cont: str, step: str, ref, lang: str, task: str, truncated: bool, etype: str = "", card=None):
     """Продолжение диагноза и шаг от модели → (cont|'' , step|'', hits, reasons)."""
     cut = firewall.cut_pass({"diag": cont, "steps": [step] if step else [], "question": ""}, ref)
     reasons = {}
     c = _sentences(cut.fields["diag"]) if "diag" not in cut.broken else ""
     rs = quality.field_reasons(c, "diag", lang, task, truncated and not step) if c else ["empty_or_leak"]
+    if c and not rs and not consistent(c, etype, card):
+        rs = ["inconsistent_with_forensics"]
     if rs:
         reasons["diag"] = rs
         c = ""
@@ -242,7 +269,7 @@ def run_record(record: dict, gen: GenerateFn | None = None) -> Trace:
             d, s, tr.thinking_residue = parse_diag(tr.raw_output, lang)
             tr.parsed = {"diag": d, "steps": [s] if s else []}
             trunc = tr.finish_reason == "length"
-            model_cont, model_step, cut, reasons = _check_model_diag(d, s, ref, lang, task, trunc)
+            model_cont, model_step, cut, reasons = _check_model_diag(d, s, ref, lang, task, trunc, etype, card)
             tr.leak_before = cut.leaked
             tr.fw_hits = list(cut.hits)
             tr.quality = reasons
@@ -253,7 +280,7 @@ def run_record(record: dict, gen: GenerateFn | None = None) -> Trace:
                                  max_tokens=C.REGEN_MAX_TOKENS,
                                  t_max_predict_ms=int(max(left - 0.5, 0.5) * 1000))
                 d2, s2, _ = parse_diag(_absorb(tr, res2), lang)
-                c2, st2, cut2, _ = _check_model_diag(d2, s2, ref, lang, task, tr.finish_reason == "length")
+                c2, st2, cut2, _ = _check_model_diag(d2, s2, ref, lang, task, tr.finish_reason == "length", etype, card)
                 tr.fw_hits += [("regen:" + h[0],) + tuple(h[1:]) for h in cut2.hits]
                 if c2:
                     model_cont = c2
@@ -277,7 +304,7 @@ def run_record(record: dict, gen: GenerateFn | None = None) -> Trace:
             cont = tpl("diag")
             tr.sources["diag"] = "template"
             tr.replaced.setdefault("diag", "template")
-        diag = prefix + _ensure_period(_lower_first(cont))
+        diag = _join_diag(prefix, cont)
     # --- шаги: свой шаг модели (если прошёл проверки) + шаблон по типу ошибки со слотами
     steps_t = tpl("steps")
     steps = []
@@ -297,7 +324,7 @@ def run_record(record: dict, gen: GenerateFn | None = None) -> Trace:
     try:
         safe = templates.safe(lang, subject, etype, key)
         if not full_template_diag:
-            safe["diag"] = _diag_prefix(lang, card, etype) + _ensure_period(_lower_first(safe["diag"]))
+            safe["diag"] = _join_diag(_diag_prefix(lang, card, etype), safe["diag"])
         final, actions = firewall.final_pass(fields, ref, safe)
         tr.firewall_actions = actions
         tr.leak_after = firewall.has_leak(final, ref)

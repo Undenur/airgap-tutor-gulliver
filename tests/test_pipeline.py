@@ -172,3 +172,11 @@ def test_yesno_neutral_prefix():
     g = gen_const("Д: Ученик не проверил делители числа.")
     tr = run_record(rec(student="нет", correct="да", task="Является ли 7 простым числом?"), g)
     assert tr.final[C.OUT_DIAGNOSIS].startswith("Разберём рассуждение") and not tr.leak_after
+
+
+def test_inconsistent_model_diag_replaced():
+    g = gen_const("Д: Ученик неправильно применил формулу F = mg, перепутав силу и вес.")
+    tr = run_record(rec(student="25 Н", correct="25000 Н", subject="физика",
+                        task="Масса груза 2,5 т. Найдите силу тяжести (g = 10 Н/кг)."), g)
+    assert tr.sources["diag"] == "template" and "inconsistent_with_forensics" in tr.quality["diag"]
+    assert tr.final[C.OUT_DIAGNOSIS].count(":") == 1

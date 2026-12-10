@@ -296,7 +296,8 @@ def test_invertible_sign_command():
 
 
 def test_invertible_no_false_positive():
-    assert not inv("Проверь знаки при переносе слагаемых.", "-9", "9")
+    assert inv("Проверь знаки при переносе слагаемых.", "-9", "9")   # при эталоне = −ответ упоминание знака = подсказка
+    assert not inv("Проверь знаки при переносе слагаемых.", "-9", "7")
     assert not inv("Масса дана в тоннах, g = 10 Н/кг.", "25 Н", "25000 Н", task="Масса 2,5 т, g = 10 Н/кг.")
     assert not inv("Подставь 3 в формулу.", "10", "100")
     assert not inv("Твой ответ в 1000 раз меньше.", "25", "30")
@@ -322,3 +323,15 @@ def test_info_units_type():
     from src import forensics as F
     assert F.analyze("1000 байт", "1024 байт", subject="cs", lang="RU").error_type == F.T_INFO_UNITS
     assert F.analyze("8", "1", subject="cs", lang="RU", task="Сколько байт в 8 битах?").error_type == F.T_INFO_UNITS
+
+
+def test_count_hint_enumeration_and_count_noun():
+    t = "Сколько раз выполнится тело цикла for i in range(2, 10, 2)?"
+    ref = Reference.build("4", lang="RU", task=t, subject="cs", student="5")
+    for s in ["В цикле включаются значения 2, 4, 6, 8 (четыре элемента), а не 5.",
+              "Значения i: 2, 4, 6 и 8.", "Получится 4 итерации."]:
+        r = FW.cut_pass({"diag": "Ученик ошибся.", "steps": [s], "question": ""}, ref)
+        assert any(h[2] in ("count_hint", "words") for h in r.hits), s
+    ok = FW.cut_pass({"diag": "Ученик ошибся.", "steps": ["Выпиши значения range(2, 10, 2) по порядку."],
+                            "question": ""}, ref)
+    assert not ok.hits
