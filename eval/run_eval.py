@@ -184,6 +184,9 @@ def summarize(rows: list[dict]) -> dict:
         "slotted_question": sum(bool(r.get("slotted", {}).get("question")) for r in rows),
         "slotted_any": sum(any(r.get("slotted", {}).values()) for r in rows),
         "invertible_hits": sum(any(h[2].startswith("invertible_hint") for h in r["fw_hits"]) for r in rows),
+        "binary": sum(bool(r.get("binary")) for r in rows),
+        "safe_answer": sum(bool(r.get("safe_answer")) for r in rows),
+        "admit_reasons": dict(Counter(x.split(":")[0] for r in rows for x in r.get("admit", []))),
         "goal_extracted": sum(bool(r.get("extracted", {}).get("goal")) for r in rows),
         "data_extracted": sum(bool(r.get("extracted", {}).get("data")) for r in rows),
     }
@@ -372,6 +375,8 @@ def main(argv=None) -> int:
         f"хоть где-то {pct(o['slotted_any'], o['n'])}; цель извлечена {pct(o['goal_extracted'], o['n'])}, "
         f"данные {pct(o['data_extracted'], o['n'])}",
         f"- invertible_hint (до Файрвола): {o['invertible_hits']} записей",
+        f"- бинарный режим (без модели): {pct(o['binary'], o['n'])}; безопасный ответ после admit: "
+        f"{pct(o['safe_answer'], o['n'])} {o['admit_reasons'] or ''}",
         "", hdr, fmt_summary_row("**всё**", o),
         *[fmt_summary_row(k, s) for k, s in by_lang.items()],
         *[fmt_summary_row(k, s) for k, s in by_subj.items()],
