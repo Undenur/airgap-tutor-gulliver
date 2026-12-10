@@ -7,7 +7,7 @@ on:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false   # иначе частые push отменяют прогон до сохранения кэша сборки
 
 env:
   PYTHONIOENCODING: utf-8
@@ -44,7 +44,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: vendor/llama.cpp/build/bin
-          key: llama-${{ runner.os }}-${{ hashFiles('scripts/build_llama.sh', 'src/config.py') }}
+          key: llama-${{ runner.os }}-b13132-${{ hashFiles('scripts/build_llama.sh') }}   # тег = LLAMA_CPP_TAG в config.py
 
       - name: Build llama.cpp (AVX2, no -march=native)
         if: steps.cache-llama.outputs.cache-hit != 'true'
