@@ -120,8 +120,8 @@ def detect_empty(s: Parsed, c: Parsed, ctx: Ctx) -> Card | None:
     if not s.is_empty:
         return None
     return Card(T_EMPTY, ESTABLISHED, evidence={
-        C.LANG_RU: "Ученик не дал ответа (пусто или «не знаю»). Нужно помочь начать решение.",
-        C.LANG_KZ: "Оқушы жауап бермеді (бос немесе «білмеймін»). Шешуді бастауға көмектесу керек.",
+        C.LANG_RU: "Ученик не дал ответа.",
+        C.LANG_KZ: "Оқушы жауап бермеді.",
     })
 
 
@@ -129,8 +129,8 @@ def detect_match(s: Parsed, c: Parsed, ctx: Ctx) -> Card | None:
     if not answers_match(s, c):
         return None
     return Card(T_CORRECT, ESTABLISHED, student_correct=True, evidence={
-        C.LANG_RU: "Ответ ученика верный. Не повторяй его; предложи способ самопроверки.",
-        C.LANG_KZ: "Оқушының жауабы дұрыс. Жауапты қайталама; өзін-өзі тексеру жолын ұсын.",
+        C.LANG_RU: "Ответ ученика верный.",
+        C.LANG_KZ: "Оқушының жауабы дұрыс.",
     })
 
 
