@@ -322,3 +322,11 @@ def test_audit_spoilers_not_in_submission(rid, task, student, correct, lang, sub
     for b in banned:
         assert b not in line, (b, line)
     assert A.check(r, json.loads(line)) == []
+
+
+@pytest.mark.parametrize("text", ["Ученик применил закон Гука вместо формулы веса.",
+                                  "Ток күші Фарадейнің заңы бойынша табылады.",
+                                  "Оқушы Ньютонның екінші заңын ескермеген."])
+def test_named_law_claims_stripped(text):
+    from src.pipeline import strip_claims
+    assert strip_claims(text) == ""

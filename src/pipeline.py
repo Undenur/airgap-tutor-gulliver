@@ -218,12 +218,15 @@ _FORMULA = re.compile(r"=|÷|\d[^.!?]{0,12}?\s[/÷:]\s*\d|[A-Za-zА-Яа-я]\s*[
 _LAW_CLAIM = re.compile(
     r"не\s+завис|завис\w*\s+от|пропорциональн|прямо\s+пропорц|обратно\s+пропорц|по\s+закону|согласно\s+закону"
     r"|тәуелді|тәуелсіз|пропорционал|заңы\s+бойынша|заңына\s+сәйкес", re.IGNORECASE)
+# именованные законы («закон Гука», «Фарадейнің заңы»): 0.8B часто приписывает чужой закон
+_NAMED_LAW = re.compile(r"[Зз]акон\w*\s+[А-ЯЁA-Z]\w+|[А-ЯЁӘA-Z]\w+(?:тің|тың|нің|ның|дің|дың)?\s+(?:екінші\s+|бірінші\s+|үшінші\s+)?заң\w*")
 
 
 def strip_claims(text: str) -> str:
     """Убирает из продолжения диагноза предложения с формулами и утверждениями о законах/зависимостях."""
     parts = re.split(r"(?<=[.!?])\s+", (text or "").strip())
-    keep = [p for p in parts if p and not _FORMULA.search(p) and not _LAW_CLAIM.search(p)]
+    keep = [p for p in parts if p and not _FORMULA.search(p) and not _LAW_CLAIM.search(p)
+            and not _NAMED_LAW.search(p)]
     return " ".join(keep).strip()
 
 
