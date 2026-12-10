@@ -178,3 +178,36 @@ def test_numeric_markers():
     from src.leaks.choice import extract_choices, letter_index
     ch = extract_choices("Выберите: 1) 2  2) 4  3) 8")
     assert letter_index("3", ch) == 2
+
+
+# --- 6. ответ ученика до промпта
+def test_reference_equivalent_in_student_text_not_sent(monkeypatch):
+    from src import generate
+    sent = {}
+
+    def fake_http(method, url, payload=None, timeout=5.0):
+        sent["payload"] = json.dumps(payload, ensure_ascii=False)
+        sent["timeout"] = timeout
+        return 200, {"choices": [{"message": {"content": "Д: Ученик ошибся в последнем действии."}}]}
+    monkeypatch.setattr(generate, "_http", fake_http)
+    r = rec("Найдите произведение 853 и 857.", "сначала вышло 731021, потом пересчитал и получил 731022", "731021")
+    predict_one(r)
+    assert "payload" in sent and "731021" not in sent["payload"]
+    assert sent["timeout"] <= C.TIME_BUDGET_S
+
+
+# --- 7. бюджет времени: медленный генератор
+def test_slow_generator_respects_budget(monkeypatch):
+    import time
+    from src import pipeline
+    monkeypatch.setattr(C, "TIME_BUDGET_S", 2.0)
+    calls = []
+
+    def slow(messages, lang, **kw):
+        calls.append(kw)
+        time.sleep(1.2)
+        return "Д: ok"   # слишком короткое — просит перегенерацию
+    tr = pipeline.run_record(rec("Найдите 2 + 3.", "6", "5"), slow)
+    assert len(calls) == 1 and not tr.regen            # на перегенерацию нет остатка
+    assert calls[0]["timeout_s"] <= 2.0 - C.ADMIT_RESERVE_S + 1e-6
+    assert tr.latency_s < 2.0

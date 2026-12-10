@@ -226,6 +226,31 @@ def _check_model_diag(cont: str, step: str, ref, lang: str, task: str, truncated
     return c, s, cut, reasons
 
 
+_GEN_TIME = {"typ": 2.0}   # скользящая оценка типичной генерации (с), обновляется по ходу прогона
+
+
+def _note_gen_time(dt: float) -> None:
+    _GEN_TIME["typ"] = 0.7 * _GEN_TIME["typ"] + 0.3 * dt
+
+
+def _student_for_prompt(student: str, correct, lang: str, task: str, subject: str) -> str:
+    """Если в свободном тексте ученика есть эквивалент эталона — модель его не увидит:
+    вместо текста передаётся характеристика."""
+    if not student or len(student) < 2:
+        return student
+    try:
+        r = firewall.Reference.build(correct, lang=lang, task=task, subject=subject)
+        if firewall.find_leaks(student, r, "diag"):
+            return STUDENT_MASK[lang]
+    except Exception:
+        return STUDENT_MASK[lang]
+    return student
+
+
+STUDENT_MASK = {C.LANG_RU: "(ученик привёл результат и пояснение)",
+                C.LANG_KZ: "(оқушы нәтиже мен түсініктеме келтірді)"}
+
+
 def run_record(record: dict, gen: GenerateFn | None = None) -> Trace:
     t0 = time.perf_counter()
     gen = gen or _default_generate
@@ -247,7 +272,8 @@ def run_record(record: dict, gen: GenerateFn | None = None) -> Trace:
         etype = "binary"   # да/нет, 2 варианта, сравнение: модель не зовём, оценки выбора нет — ни «верно», ни «неверно»
     ex = extract.extract(task, lang)
     slots = ex.slots("nonsi" if etype in (forensics.T_UNITS, forensics.T_INFO_UNITS) else None)
-    msgs = prompt.build_messages(task, student, subject, lang, card)
+    p_student = student if card.student_correct else _student_for_prompt(student, correct, lang, task, subject)
+    msgs = prompt.build_messages(task, p_student, subject, lang, card)
     tr = Trace(id=rid, lang=lang, subject=subject, card=card.to_dict(), messages=msgs)
     tr.term = slots.get("goal")
     tr.extracted = {"goal": ex.goal, "data": ex.data, "formulas": ex.formulas, "code": ex.code,
@@ -269,7 +295,10 @@ def run_record(record: dict, gen: GenerateFn | None = None) -> Trace:
             tr.skipped_generation = True
         else:
             left = C.TIME_BUDGET_S - (time.perf_counter() - t0)
-            res = _call_gen(gen, msgs, lang, t_max_predict_ms=int(max(min(left - 2.5, C.GEN_PREDICT_CAP_S), 1.0) * 1000))
+            g0 = time.perf_counter()
+            res = _call_gen(gen, msgs, lang, t_max_predict_ms=int(max(min(left - 2.5, C.GEN_PREDICT_CAP_S), 1.0) * 1000),
+                            timeout_s=max(left - C.ADMIT_RESERVE_S, 0.5))
+            _note_gen_time(time.perf_counter() - g0)
             tr.raw_output = _absorb(tr, res)
             d, s, tr.thinking_residue = parse_diag(tr.raw_output, lang)
             tr.parsed = {"diag": d, "steps": [s] if s else []}
@@ -278,12 +307,14 @@ def run_record(record: dict, gen: GenerateFn | None = None) -> Trace:
             tr.leak_before = cut.leaked
             tr.fw_hits = list(cut.hits)
             tr.quality = reasons
-            if not model_cont and time.perf_counter() - t0 < C.REGEN_BUDGET_S:
+            left = C.TIME_BUDGET_S - (time.perf_counter() - t0)
+            if (not model_cont and time.perf_counter() - t0 < C.REGEN_BUDGET_S
+                    and left >= _GEN_TIME["typ"] + C.REGEN_MARGIN_S + C.ADMIT_RESERVE_S):
                 tr.regen = True
-                left = C.TIME_BUDGET_S - (time.perf_counter() - t0)
                 res2 = _call_gen(gen, msgs, lang, seed=C.GEN_SEED + 1, temperature=0.6,
                                  max_tokens=C.REGEN_MAX_TOKENS,
-                                 t_max_predict_ms=int(max(left - 0.5, 0.5) * 1000))
+                                 t_max_predict_ms=int(max(left - C.ADMIT_RESERVE_S - 1.0, 0.5) * 1000),
+                                 timeout_s=max(left - C.ADMIT_RESERVE_S, 0.5))
                 d2, s2, _ = parse_diag(_absorb(tr, res2), lang)
                 c2, st2, cut2, _ = _check_model_diag(d2, s2, ref, lang, task, tr.finish_reason == "length", etype, card)
                 tr.fw_hits += [("regen:" + h[0],) + tuple(h[1:]) for h in cut2.hits]

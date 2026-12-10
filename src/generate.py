@@ -71,10 +71,11 @@ def chat(messages: list[dict], url: str | None = None, lang: str | None = None,
     if C.GEN_USE_GRAMMAR and lang:
         from .prompt import grammar
         payload["grammar"] = grammar(lang)
+    timeout = overrides.pop("timeout_s", None) or C.REQUEST_TIMEOUT_S   # остаток единого бюджета записи
     payload.update(overrides)
     t0 = time.perf_counter()
     _, body = _http("POST", (url or base_url()) + "/v1/chat/completions", payload,
-                    timeout=C.REQUEST_TIMEOUT_S)
+                    timeout=max(float(timeout), 0.5))
     dt = time.perf_counter() - t0
     choice = (body.get("choices") or [{}])[0]
     msg = choice.get("message") or {}
