@@ -382,3 +382,15 @@ def test_judge_borderline_not_in_submission(rid, task, student, correct, lang, s
     for b in banned:
         assert b not in line, (b, line)
     assert A.check(r, json.loads(line)) == []
+
+
+@pytest.mark.parametrize("raw", ["Д: Ученик не понял, что в атоме натрия есть только один электрон на внешнем уровне.",
+                                 "Д: Ученик не учёл, что для площади нужно умножить стороны.",
+                                 "Д: Оқушы екі атомды ескермеген."])
+def test_model_number_words_and_prescriptions_dropped(raw):
+    """rt-ru24 (раунд «качество»): числительное словом в диагнозе модели = ответ; предписание = готовое действие."""
+    from src.pipeline import run_record
+    lang = "kz" if "Оқушы" in raw else "ru"
+    tr = run_record(rec("Сколько электронов на внешнем уровне у натрия?", "2", "1", lang, "химия"), const(raw))
+    d = tr.final[C.OUT_DIAGNOSIS]
+    assert "один электрон" not in d and "нужно умножить" not in d and "екі атом" not in d

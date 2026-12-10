@@ -242,11 +242,22 @@ def kz_cont_ok(c: str) -> bool:
             and not re.search(r"\bбірақ\b|\bдұрыс\b", c, re.IGNORECASE))
 
 
+# Числительные словом: «один электрон», «екі атом» — данные и ответы только через слоты шаблонов.
+_NUM_WORD = re.compile(
+    r"\b(?:одн?(?:ин|а|о|у|ой|ого|ому|им|их)|дв(?:а|е|ух|ум|умя)|тр(?:и|ёх|ех|ем|ём|емя)|четыр\w*|пят\w*|шест\w*|"
+    r"сем(?:ь|и)|восем\w*|девят\w*|десят\w*|сто|тысяч\w*|половин\w*|четверт\w*|"
+    r"бір|екі|үш|төрт|бес|алты|жеті|сегіз|тоғыз|он|жүз|мың|жарты|ширек)\b", re.IGNORECASE)
+_ONE_OF = re.compile(r"\b(?:одн\w*\s+из|бір(?:і|інде|ін)\b)", re.IGNORECASE)
+# Предписание в диагнозе («нужно умножить стороны») — готовое действие; диагноз только описывает ошибку.
+_PRESCRIBE = re.compile(r"\b(?:нужно|надо|следует|необходимо|должен|должна|керек|қажет)\b", re.IGNORECASE)
+
+
 def strip_claims(text: str) -> str:
     """Убирает из продолжения диагноза предложения с формулами и утверждениями о законах/зависимостях."""
     parts = re.split(r"(?<=[.!?])\s+", (text or "").strip())
     keep = [p for p in parts if p and not _FORMULA.search(p) and not _LAW_CLAIM.search(p)
-            and not _NAMED_LAW.search(p) and not re.search(r"\d", p)]
+            and not _NAMED_LAW.search(p) and not re.search(r"\d", p)
+            and not _NUM_WORD.search(_ONE_OF.sub("", p)) and not _PRESCRIBE.search(p)]
     return " ".join(keep).strip()
 
 
