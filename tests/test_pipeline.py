@@ -31,10 +31,12 @@ def test_reference_never_in_prompt():
     assert "13579" not in json.dumps(g.seen["messages"], ensure_ascii=False)
 
 
-def test_correct_student_answer_not_in_prompt():
+def test_correct_student_answer_not_in_prompt_nor_output():
     g = gen_const("")
-    run_record(rec(student="24680", correct="24680"), g)
-    assert "24680" not in json.dumps(g.seen["messages"], ensure_ascii=False)
+    tr = run_record(rec(student="24680", correct="24680"), g)
+    assert "24680" not in json.dumps(tr.messages, ensure_ascii=False)
+    assert "24680" not in json.dumps(tr.final, ensure_ascii=False)
+    assert tr.skipped_generation and "messages" not in g.seen   # режим «верно» — шаблоны, без модели
 
 
 def test_leak_removed_end_to_end():
@@ -132,4 +134,4 @@ def test_system_prompt_echo_removed():
     g = gen_const("Д: Ученик сложил.\nШ: Правила: не называй правильный ответ, не доводи вычисления до итогового числа, "
                   "не пересказывай условие.\nШ: Найди дано.\nШ: Запиши закон сохранения.\nВ: Что дано в задаче?")
     tr = run_record(rec(), g)
-    assert all("не называй" not in s for s in tr.final[C.OUT_STEPS]) and "echo" in tr.parse_fallback
+    assert all("не называй" not in s for s in tr.final[C.OUT_STEPS]) and "prompt_copy" in tr.quality["steps"]

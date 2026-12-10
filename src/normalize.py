@@ -185,7 +185,7 @@ def lookup_unit(u: str) -> tuple[str, str, float] | None:
     if u in _UNIT_TABLE:
         d, f = _UNIT_TABLE[u]
         return u, d, f
-    key = _UNIT_LOWER.get(u.lower())
+    key = _UNIT_LOWER.get(u.lower()) if len(u) > 2 else None  # «a», «m» — регистр важен
     if key is not None:  # точное совпадение уже проверено выше (мН vs МН и т.п.)
         d, f = _UNIT_TABLE[key]
         return key, d, f
