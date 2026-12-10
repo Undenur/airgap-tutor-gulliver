@@ -82,7 +82,7 @@ MODEL_DIR = os.environ.get("TUTOR_MODEL_DIR", str(ROOT / "models"))
 
 def model_path(quant: str | None = None) -> str:
     override = os.environ.get("TUTOR_MODEL")
-    if override:
+    if override and quant is None:  # явный квант (bench) важнее переопределения
         return override
     return str(Path(MODEL_DIR) / MODEL_FILES[quant or MODEL_QUANT])
 
