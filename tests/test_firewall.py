@@ -1,3 +1,4 @@
+import re
 """Файрвол: по набору тестов на каждый детектор (ловит / не режет лишнего) + каскад."""
 import pytest
 
@@ -268,3 +269,56 @@ def test_fallbacks_have_no_digits(lang, mode):
                                            ("барлығы 4 рет.", "4", "KZ")])
 def test_small_int_suffix_and_total(text, ref, lang):
     assert "numeric" in dets(text, ref, lang=lang)
+
+
+# ---------------------------------------------------------------- invertible_hint
+def inv(text, student, ref, task="", field="diag", lang="RU"):
+    r = Reference.build(ref, lang, task=task, student=student)
+    return {l.detector for l in FW.find_leaks(text, r, field)}
+
+
+@pytest.mark.parametrize("text,student,ref", [
+    ("Твой ответ в 1000 раз меньше нужного.", "25 Н", "25000 Н"),
+    ("Ответ нужно умножить на 1000.", "25", "25000"),
+    ("Жауабыңды 1000 есе көбейт.", "25", "25000"),
+    ("Раздели свой результат на 4.", "48", "12"),
+    ("Добавь к ответу 1.", "4", "5"),
+    ("Ответ больше твоего на 7.", "5", "12"),
+    ("×1000", "2,5", "2500"),
+])
+def test_invertible_hint_detects(text, student, ref):
+    assert any(d.startswith("invertible_hint") for d in inv(text, student, ref))
+
+
+def test_invertible_sign_command():
+    assert "invertible_hint:sign" in inv("Поменяй знак у ответа.", "-9", "9")
+    assert "invertible_hint:sign" in inv("Таңбасын қарама-қарсы таңбаға ауыстыр.", "-9", "9", lang="KZ")
+
+
+def test_invertible_no_false_positive():
+    assert not inv("Проверь знаки при переносе слагаемых.", "-9", "9")
+    assert not inv("Масса дана в тоннах, g = 10 Н/кг.", "25 Н", "25000 Н", task="Масса 2,5 т, g = 10 Н/кг.")
+    assert not inv("Подставь 3 в формулу.", "10", "100")
+    assert not inv("Твой ответ в 1000 раз меньше.", "25", "30")
+
+
+def test_student_quoted_with_factor_global():
+    r = Reference.build("25000 Н", "RU", task="Масса 2,5 т.", student="25 Н")
+    f = {"diag": "Ученик получил 25 Н.", "steps": ["Проверь перевод: результат меняется в 10 раз на приставку.",
+                                                  "Подставь данные."], "question": "Что такое кило?"}
+    assert any(l.detector == "invertible_hint:quote" for _, _, l in FW.scan(f, r))
+
+
+def test_card_evidence_has_no_factor_or_direction():
+    from src import forensics as F
+    for st, ref, subj in [("25 Н", "25000 Н", "physics"), ("-9", "9", "math"), ("48", "12", "math"),
+                          ("5", "4", "cs"), ("1000 байт", "1024 байт", "cs"), ("8 бит", "1 байт", "cs")]:
+        card = F.analyze(st, ref, subject=subj, lang="RU")
+        for txt in card.evidence.values():
+            assert not re.search(r"\d|раз\b|(?<!\w)есе\b|больше|меньше|кем\b|на единицу|бірге|противоположн|қарама", txt), txt
+
+
+def test_info_units_type():
+    from src import forensics as F
+    assert F.analyze("1000 байт", "1024 байт", subject="cs", lang="RU").error_type == F.T_INFO_UNITS
+    assert F.analyze("8", "1", subject="cs", lang="RU", task="Сколько байт в 8 битах?").error_type == F.T_INFO_UNITS

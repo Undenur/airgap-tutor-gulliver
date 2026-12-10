@@ -74,7 +74,7 @@ def test_detector_exception_does_not_crash(monkeypatch):
     ("H2 + O2 = H2O", "2H2 + O2 = 2H2O", "chemistry", F.T_CHEM_COEF),
     ("A", "B", "chemistry", F.T_CHOICE), ("0.25", "4", "math", F.T_RECIP),
     ("9.7", "9.81", "physics", F.T_ROUND), ("20", "10", "physics", F.T_COEF),
-    ("1000 байт", "1024 байт", "cs", F.T_UNKNOWN), ("5", "2", "math", F.T_UNKNOWN),
+    ("1000 байт", "1024 байт", "cs", F.T_INFO_UNITS), ("5", "2", "math", F.T_UNKNOWN),
 ])
 def test_error_types(s, c, subj, t):
     assert F.analyze(s, c, subject=subj).error_type == t

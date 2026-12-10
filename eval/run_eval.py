@@ -256,7 +256,8 @@ def main(argv=None) -> int:
                 from src import firewall as FW
                 ref = FW.Reference.build(rec.get(C.COL_CORRECT), tr.lang,
                                          extra=[rec.get(C.COL_STUDENT)] if tr.card["student_correct"] else [],
-                                         task=rec.get(C.COL_TASK) or "", subject=tr.subject)
+                                         task=rec.get(C.COL_TASK) or "", subject=tr.subject,
+                                         student=rec.get(C.COL_STUDENT) or "")
                 ff = {"diag": tr.final[C.OUT_DIAGNOSIS], "steps": tr.final[C.OUT_STEPS],
                       "question": tr.final[C.OUT_QUESTION]}
                 d["det_after"] = sorted({l.detector.split(":")[0] for _, _, l in FW.scan(ff, ref)})

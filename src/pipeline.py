@@ -154,7 +154,7 @@ def run_record(record: dict, gen: GenerateFn | None = None) -> Trace:
     card = forensics.analyze(student, correct, subject=subject, lang=lang, task=task)
     mode = fallbacks.mode_for(card.student_correct, card.error_type == forensics.T_EMPTY)
     ref = firewall.Reference.build(correct, lang=lang, extra=[student] if card.student_correct else [],
-                                   task=task, subject=subject)
+                                   task=task, subject=subject, student=student)
     etype = card.error_type
     if ref.parsed.kind == YESNO and not card.student_correct and etype != forensics.T_EMPTY:
         etype = "yesno"   # бинарная задача: диагноз без оценки выбора ученика

@@ -44,10 +44,11 @@ class Reference:
     extra: list[str] = field(default_factory=list)   # ответ ученика, если он верный
     choices: dict = field(default_factory=dict)      # индекс варианта → (маркер, текст)
     correct_index: int | None = None                 # индекс верного варианта
+    student: str = ""                                # ответ ученика (для invertible_hint)
 
     @classmethod
     def build(cls, correct_raw: object, lang: str = C.DEFAULT_LANG, extra: list | None = None,
-              task: str = "", subject: str = C.DEFAULT_SUBJECT) -> "Reference":
+              task: str = "", subject: str = C.DEFAULT_SUBJECT, student: object = "") -> "Reference":
         from .choice import extract_choices
         raw = clean(correct_raw)
         extras = [clean(x) for x in (extra or []) if clean(x) and clean(x) != raw]
@@ -62,7 +63,7 @@ class Reference:
                 if _norm(txt) == _norm(raw):
                     idx = i
         return cls(raw=raw, parsed=parsed, lang=lang, task=task or "", subject=subject, extra=extras,
-                   choices=choices, correct_index=idx)
+                   choices=choices, correct_index=idx, student=clean(student) if student else "")
 
     @property
     def parsed_all(self) -> list[Parsed]:
