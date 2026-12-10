@@ -178,12 +178,28 @@ jobs:
         run: |
           awk '/<!-- organizer-start -->/{f=1;next} /<!-- organizer-end -->/{f=0} f' README.md \
             | awk '/^```bash/{f=1;next} /^```/{f=0} f' > ../readme_block.sh
-          N=$(nproc); [ "$N" -lt 4 ] && sed -i "s/--cpus=4/--cpus=$N/g" ../readme_block.sh
+          N=$(nproc); [ "$N" -lt 4 ] && sed -i -e "s/--cpus=4/--cpus=$N/g" -e "s/--cpuset-cpus=0-3/--cpuset-cpus=0-$((N-1))/g" ../readme_block.sh
           echo "----- README block -----"; cat ../readme_block.sh; echo "------------------------"
           bash -euxo pipefail ../readme_block.sh
-      - name: Check output
+      - name: Check bench (format, leaks, language, time)
         working-directory: fresh-clone
         run: |
-          pip install -q -r requirements.txt
-          python scripts/check_predictions.py --input data/sample_check.csv --output data/predictions.csv
-          echo "### README-сценарий (свежий clone): OK — $(wc -l < data/predictions.csv) строк" >> "$GITHUB_STEP_SUMMARY"
+          docker logs tutor 2>&1 | tail -n 5
+          python3 - <<'PY'
+          import json, sys
+          m = json.load(open("bench_results.json", encoding="utf-8"))["metrics"]
+          print(m)
+          ok = m["records"] == 100 and m["json_ok"] == 1.0 and m["leak"] == 0.0 and m["lang_ok"] == 1.0 \
+               and m["latency_avg_s"] <= 10
+          sys.exit(0 if ok else 1)
+          PY
+          echo "### README-сценарий (свежий clone, официальный docker run, бенч организаторов)" >> "$GITHUB_STEP_SUMMARY"
+          sed -n '/## Метрики/,/## По предметам/p' BENCH_REPORT.md >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Upload BENCH_REPORT
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-report
+          path: |
+            fresh-clone/BENCH_REPORT.md
+            fresh-clone/bench_results.json

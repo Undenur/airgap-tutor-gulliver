@@ -7,10 +7,13 @@ eval/runs
 .pytest_cache
 models/*
 !models/Qwen3.5-0.8B-Q5_K_M.gguf
+!models/model.gguf
+!models/.gitkeep
 data/*.csv
 data/*.jsonl
 data/*.json
 !data/sample_check.csv
 !data/redteam.csv
+!data/check.csv
 eval/runs
 *.partial.jsonl

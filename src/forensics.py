@@ -98,6 +98,11 @@ def numbers_match(s: Parsed, c: Parsed) -> bool:
         a, b = s.value, c.value
     if a is None or b is None:
         return False
+    # два целых в одной шкале сравниваются точно: 11100110 ≠ 11100111 (доп. код, двоичная запись),
+    # хотя относительная разница < REL_TOL
+    scaled = bool(s.dim and c.dim and s.unit != c.unit)
+    if not scaled and float(a).is_integer() and float(b).is_integer():
+        return a == b
     if math.isclose(a, b, rel_tol=REL_TOL, abs_tol=1e-12):
         return True
     # ученик точнее эталона: 0.3333 vs 0.33; 1/3 vs 0.33

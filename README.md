@@ -2,36 +2,42 @@
 
 [![CI](https://github.com/Undenur/airgap-tutor-gulliver/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Undenur/airgap-tutor-gulliver/actions/workflows/ci.yml)
 
-ИИ-репетитор, который **не говорит ответ**. На вход — условие задачи, ответ ученика, верный ответ,
-предмет (математика / физика / химия / информатика) и язык (русский / казахский). На выход — строгий JSON:
+ИИ-репетитор, который **не говорит ответ** — решение ИИ-хакатона «AI for Education» (шаблон и ТЗ:
+[Pavlentiyys/ai-hackathon-example](https://github.com/Pavlentiyys/ai-hackathon-example)). Сервис `POST /tutor`
+принимает строку CSV (`id, subject, language, task, correct_answer, student_answer`) и возвращает JSON:
 
 ```json
-{"diagnosis": "…", "steps": ["…", "…", "…"], "question": "…?"}
+{"diagnosis": "…", "hint_steps": ["…", "…", "…"], "check_question": "…?"}
 ```
 
-Модель: Qwen3.5-0.8B (GGUF, только текстовая часть) на llama.cpp. Только CPU (4 ядра, 8 ГБ), без сети.
+Модель: Qwen3.5-0.8B (GGUF Q5_K_M) на llama.cpp базового образа организаторов. Только CPU, без сети.
 
-## Для организаторов: запуск одной командой
+## Для жюри: сборка и запуск
 
-**Требования:** Linux x86-64 с AVX2, Docker, ~2 ГБ диска; во время инференса — 4 CPU, 8 ГБ RAM, **без сети**
-(модель и llama.cpp внутри образа). Сеть нужна только для сборки образа и скачивания модели (~600 МБ).
+Образ строится `FROM ghcr.io/pavlentiyys/ai-hackathon-base:latest` (корневой `Dockerfile`). Модель —
+`models/model.gguf` из [релиза](https://github.com/Undenur/airgap-tutor-gulliver/releases) (тот же файл, что
+`Qwen3.5-0.8B-Q5_K_M.gguf` из `unsloth/Qwen3.5-0.8B-GGUF`, SHA-256 `c3ef5827…0581b`; см. `kaggle/`).
+Блок ниже — официальный запуск из ТЗ (сеть без интернета, `--read-only`) и бенч организаторов из той же сети;
+CI выполняет его **дословно** на свежем clone (job `readme-scenario`).
 
 <!-- organizer-start -->
 ```bash
-bash scripts/download_model.sh
-docker build -f docker/Dockerfile -t airgap-tutor .
-docker run --rm --cpus=4 -m 8g --network none -v "$PWD/data:/data" airgap-tutor --input /data/sample_check.csv --output /data/predictions.csv
+mkdir -p models
+[ -s models/model.gguf ] || curl -L --fail -o models/model.gguf https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q5_K_M.gguf
+echo "c3ef5827b322c4be08a3a26ce424460d8b37daf593356c2cc1f4e40a7ab0581b  models/model.gguf" | sha256sum -c
+docker build -t team-image .
+docker network create --internal evalnet
+docker run -d --name tutor --network=evalnet --cpuset-cpus=0-3 --cpus=4 --memory=8g --memory-swap=8g --read-only --tmpfs /tmp:size=512m team-image
+until docker run --rm --network=evalnet --entrypoint curl team-image -sf http://tutor:8000/health; do sleep 2; done
+docker run --rm --network=evalnet -v "$PWD:/w" -w /w --entrypoint python3 team-image -m bench.run_bench --url http://tutor:8000 --csv data/check.csv
 ```
 <!-- organizer-end -->
 
-- **Выход:** `data/predictions.csv` — колонки `id`, `output` (строка JSON `{"diagnosis", "steps", "question"}`).
-  Свой файл: положить в `data/` и заменить имена в `--input`/`--output`. Другой формат — раздел
-  [«Если формат организаторов другой»](#если-формат-организаторов-другой).
-- **Время:** ≤ 10 с на запись (бюджет 8 с; на 2-vCPU раннере CI max ≈ 7,5 с, среднее ≈ 5 с), холодный старт
-  сервера — несколько секунд. Прогресс и `[rec] id=… t=…` пишутся в stderr.
-- **Офлайн:** контейнер запускается с `--network none`; верный ответ в промпт модели не попадает никогда.
-- Этот блок выполняется **дословно** в CI на свежем clone (job `readme-scenario`), результат проверяется
-  `scripts/check_predictions.py`.
+- **Результат:** `BENCH_REPORT.md` (метрики, SHA-256 модели, ответы на все 100 записей `data/check.csv`).
+  Локально без Docker: `make serve` поднимает тот же сервис (нужен `llama-server` в PATH или `LLAMA_SERVER=…`).
+- **Время:** модель грузится за ~2 с; ответ — в среднем ~1–3 с, бюджет записи 8 с (лимит ТЗ — 10 с в среднем, 30 с max).
+- **Офлайн:** верный ответ в промпт модели не попадает никогда (см. «Архитектура»); в образе только базовая модель.
+- Старый CLI (`predict.py`, CSV → CSV, `docker/Dockerfile`) сохранён для пакетной проверки.
 
 ## Архитектура «воздушный зазор»
 

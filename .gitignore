@@ -1,7 +1,8 @@
 *.gguf
 *.bin
 *.safetensors
-models/
+models/*
+!models/.gitkeep
 __pycache__/
 *.pyc
 .venv/
@@ -12,3 +13,5 @@ eval/runs/*
 !eval/runs/.gitkeep
 *.part
 .pytest_cache/
+bench_results.json
+reports/

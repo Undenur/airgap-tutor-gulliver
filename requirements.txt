@@ -6,3 +6,7 @@ pymorphy3-dicts-ru>=2.4
 PyYAML>=6.0            # библиотека шаблонов src/templates/*.yaml
 psutil>=5.9            # eval: пиковая память llama-server
 pytest>=7              # тесты
+fastapi>=0.110         # HTTP-сервис POST /tutor (контракт ТЗ; в базовом образе уже есть)
+uvicorn>=0.29
+requests>=2.31          # bench/run_bench.py организаторов
+httpx>=0.24            # тесты: fastapi.testclient
