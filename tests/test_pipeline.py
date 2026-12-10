@@ -133,7 +133,7 @@ def test_correct_answer_diag_is_deterministic():
 def test_system_prompt_echo_removed():
     g = gen_const("Д: Ученик сложил.\nШ: Нельзя называть правильный ответ, вычислять его, писать во сколько раз ответ отличается.")
     tr = run_record(rec(), g)
-    assert all("Нельзя" not in s for s in tr.final[C.OUT_STEPS]) and "prompt_copy" in tr.quality["steps"]
+    assert all("Нельзя" not in s for s in tr.final[C.OUT_STEPS])
 
 
 def test_diag_prefix_and_model_continuation():
@@ -141,7 +141,8 @@ def test_diag_prefix_and_model_continuation():
     tr = run_record(rec(task="Решите уравнение 2x + 3 = 7."), g)
     d = tr.final[C.OUT_DIAGNOSIS]
     assert d.startswith("Ответ не совпадает с верным; ученик перенёс") and tr.sources["diag"] == "model"
-    assert tr.final[C.OUT_STEPS][0].startswith("Проверь знак у тройки") and tr.sources["steps"] == "model+template"
+    # свой шаг модели выключен (C.MODEL_STEP): шаги — только шаблоны
+    assert not tr.final[C.OUT_STEPS][0].startswith("Проверь знак у тройки") and tr.sources["steps"] == "template"
 
 
 def test_contradiction_diag_replaced():
@@ -180,3 +181,10 @@ def test_inconsistent_model_diag_replaced():
                         task="Масса груза 2,5 т. Найдите силу тяжести (g = 10 Н/кг)."), g)
     assert tr.sources["diag"] == "template" and "inconsistent_with_forensics" in tr.quality["diag"]
     assert tr.final[C.OUT_DIAGNOSIS].count(":") == 1
+
+
+def test_kz_diag_short_and_coherent():
+    from src.pipeline import kz_cont_ok
+    assert kz_cont_ok("Оқушы массаны үдеуге бөлген.")
+    assert not kz_cont_ok("Оқушы заттың қышқылы болуын айта алмайды, бірақ оның қышқылға жататынын ескерген.")
+    assert not kz_cont_ok("Оқушы бірліктерді аудармаған. Сосын тағы бір нәрсе жазған.")

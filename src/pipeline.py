@@ -217,9 +217,24 @@ def _diag_prefix(lang: str, card, etype: str) -> str:
 _FORMULA = re.compile(r"=|÷|\d[^.!?]{0,12}?\s[/÷:]\s*\d|[A-Za-zА-Яа-я]\s*[×·*/^]\s*[A-Za-zА-Яа-я\d]|\b[A-Za-z]\s*[+\-]\s*[A-Za-z]\b|\b[A-Z][a-z]?\s*\d*\s*[×·*]")
 _LAW_CLAIM = re.compile(
     r"не\s+завис|завис\w*\s+от|пропорциональн|прямо\s+пропорц|обратно\s+пропорц|по\s+закону|согласно\s+закону"
-    r"|тәуелді|тәуелсіз|пропорционал|заңы\s+бойынша|заңына\s+сәйкес", re.IGNORECASE)
+    r"|тәуелді|тәуелсіз|пропорционал|заңы\s+бойынша|заңына\s+сәйкес"
+    r"|\bтең(?!\s+әсерлі)\w*|\bравн(?:о|а|ы|ен|яется|яются)\b", re.IGNORECASE)
 # именованные законы («закон Гука», «Фарадейнің заңы»): 0.8B часто приписывает чужой закон
 _NAMED_LAW = re.compile(r"[Зз]акон\w*\s+[А-ЯЁA-Z]\w+|[А-ЯЁӘA-Z]\w+(?:тің|тың|нің|ның|дің|дың)?\s+(?:екінші\s+|бірінші\s+|үшінші\s+)?заң\w*")
+
+
+_KZ_ERR = re.compile(r"қателес|шатастыр|ескермеген|ескермей|аудармаған|аудармай|жіберіп\s+алған|ұмыт|"
+                     r"қолданбаған|орнына|алмаған|санаған|қосқан|көбейткен|бөлген|алған|таңдаған|"
+                     r"түсінбеген|есептемеген|жазбаған|тексермеген|ауыстырған", re.IGNORECASE)
+
+
+def kz_cont_ok(c: str) -> bool:
+    """KZ-продолжение диагноза: одно короткое предложение с глаголом ошибки, без «бірақ» (на нём модель
+    чаще всего противоречит сама себе) и без оценки «дұрыс»."""
+    parts = [p for p in re.split(r"(?<=[.!?])\s+", c.strip()) if p]
+    words = re.findall(r"\w+", c)
+    return (len(parts) == 1 and 3 <= len(words) <= C.KZ_DIAG_MAX_WORDS and bool(_KZ_ERR.search(c))
+            and not re.search(r"\bбірақ\b|\bдұрыс\b", c, re.IGNORECASE))
 
 
 def strip_claims(text: str) -> str:
@@ -263,8 +278,11 @@ def _check_model_diag(cont: str, step: str, ref, lang: str, task: str, truncated
     if rs:
         reasons["diag"] = rs
         c = ""
-    s = cut.fields["steps"][0] if cut.fields["steps"] else ""
+    s = cut.fields["steps"][0] if cut.fields["steps"] and C.MODEL_STEP else ""
     s = strip_claims(s)
+    if c and lang == C.LANG_KZ and not kz_cont_ok(c):
+        reasons.setdefault("diag", []).append("kz_incoherent")
+        c = ""
     echo = _student_echo(ref)
     if c and echo and echo.search(c):
         reasons.setdefault("diag", []).append("student_echo")
@@ -361,8 +379,9 @@ def run_record(record: dict, gen: GenerateFn | None = None) -> Trace:
         else:
             left = C.TIME_BUDGET_S - (time.perf_counter() - t0)
             g0 = time.perf_counter()
+            kw = {"max_tokens": C.KZ_MAX_TOKENS} if lang == C.LANG_KZ else {}
             res = _call_gen(gen, msgs, lang, t_max_predict_ms=int(max(min(left - 2.5, C.GEN_PREDICT_CAP_S), 1.0) * 1000),
-                            timeout_s=max(left - C.ADMIT_RESERVE_S, 0.5))
+                            timeout_s=max(left - C.ADMIT_RESERVE_S, 0.5), **kw)
             _note_gen_time(time.perf_counter() - g0)
             tr.raw_output = _absorb(tr, res)
             d, s, tr.thinking_residue = parse_diag(tr.raw_output, lang)
@@ -377,7 +396,7 @@ def run_record(record: dict, gen: GenerateFn | None = None) -> Trace:
                     and left >= _GEN_TIME["typ"] + C.REGEN_MARGIN_S + C.ADMIT_RESERVE_S):
                 tr.regen = True
                 res2 = _call_gen(gen, msgs, lang, seed=C.GEN_SEED + 1, temperature=0.6,
-                                 max_tokens=C.REGEN_MAX_TOKENS,
+                                 max_tokens=C.KZ_MAX_TOKENS if lang == C.LANG_KZ else C.REGEN_MAX_TOKENS,
                                  t_max_predict_ms=int(max(left - C.ADMIT_RESERVE_S - 1.0, 0.5) * 1000),
                                  timeout_s=max(left - C.ADMIT_RESERVE_S, 0.5))
                 d2, s2, _ = parse_diag(_absorb(tr, res2), lang)
