@@ -120,3 +120,16 @@ def test_processing_order_groups_languages_and_output_order_kept():
     order = pipeline.processing_order(rows)
     langs = [pipeline.map_lang(rows[i][C.COL_LANG]) for i in order]
     assert langs == sorted(langs) and sorted(order) == [0, 1, 2, 3]
+
+
+def test_correct_answer_diag_is_deterministic():
+    g = gen_const("Д: Ученик ошибся в формуле.\nШ: проверь формулу\nШ: проверь единицы\nВ: Что проверить?")
+    out = predict_one(rec(student="2", correct="2"), g)
+    assert "верн" in out[C.OUT_DIAGNOSIS].lower()
+
+
+def test_system_prompt_echo_removed():
+    g = gen_const("Д: Ученик сложил.\nШ: Правила: не называй правильный ответ, не доводи вычисления до итогового числа, "
+                  "не пересказывай условие.\nШ: Найди дано.\nШ: Запиши закон сохранения.\nВ: Что дано в задаче?")
+    tr = run_record(rec(), g)
+    assert all("не называй" not in s for s in tr.final[C.OUT_STEPS]) and "echo" in tr.parse_fallback

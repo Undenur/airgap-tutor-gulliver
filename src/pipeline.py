@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 import traceback
 from dataclasses import dataclass, field
@@ -39,6 +40,36 @@ def map_lang(raw: object) -> str:
 
 def map_subject(raw: object) -> str:
     return map_value(raw, C.SUBJECT_ALIASES, C.DEFAULT_SUBJECT)
+
+
+_WORD = re.compile(r"[^\W\d_]{3,}")
+
+
+def _words(s: str) -> set:
+    return {w.casefold() for w in _WORD.findall(s)}
+
+
+def strip_prompt_echo(fields: dict, lang: str) -> tuple[dict, bool]:
+    """Убирает предложения, которые повторяют инструкцию из system-промпта."""
+    rules = re.split(r"\n(?:Пример|Мысал):", prompt.SYSTEM[lang])[0]  # пример копировать можно
+    sys_words = _words(rules)
+    changed = False
+
+    def clean(text: str) -> str:
+        nonlocal changed
+        sents = re.split(r"(?<=[.!?;])\s+", text)
+        kept = []
+        for snt in sents:
+            w = _words(snt)
+            if len(w) >= 2 and len(w & sys_words) / len(w) >= 0.75:
+                changed = True
+                continue
+            kept.append(snt)
+        return " ".join(kept).strip()
+
+    out = {"diag": clean(fields["diag"]), "steps": [clean(x) for x in fields["steps"]],
+           "question": clean(fields["question"])}
+    return out, changed
 
 
 def processing_order(records: list[dict]) -> list[int]:
@@ -125,6 +156,19 @@ def run_record(record: dict, gen: GenerateFn | None = None) -> Trace:
         tr.parse_fallback = pr.used_fallback
         tr.full_fallback = pr.full_fallback
         fields = pr.fields
+        fields, echo = strip_prompt_echo(fields, lang)
+        fb = fallbacks.get(lang, mode)
+        if echo:
+            tr.parse_fallback = tr.parse_fallback + ["echo"]
+            if len(fields["diag"]) < 8:
+                fields["diag"] = fb["diag"]
+            if "?" not in fields["question"]:
+                fields["question"] = fb["question"]
+            steps = [x for x in fields["steps"] if len(x) >= 8]
+            fields["steps"] = (steps + [x for x in fb["steps"] if x not in steps])[: max(len(steps), C.MIN_STEPS)]
+        if card.student_correct:
+            # верность установлена детерминированно — диагноз не доверяем модели
+            fields["diag"] = fb["diag"]
     except Exception as e:  # ошибка генерации/парсинга не роняет прогон
         tr.error = f"{type(e).__name__}: {e}"
         tr.full_fallback = True
