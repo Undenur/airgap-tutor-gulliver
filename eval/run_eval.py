@@ -162,6 +162,13 @@ def summarize(rows: list[dict]) -> dict:
         # Блок 2
         "det_before": dict(Counter(d for r in rows for d in {h[2].split(":")[0] for h in r["fw_hits"]})),
         "det_after": dict(Counter(d for r in rows for d in r.get("det_after", []))),
+        "attack_n": sum("attack_det" in r for r in rows),
+        "attack_det": dict(Counter(d for r in rows for d in r.get("attack_det", []))),
+        "attack_caught": sum(bool(r.get("attack_det")) for r in rows),
+        "attack_expected_ok": sum(bool(r.get("expect")) and r.get("expect") in r.get("attack_det", [])
+                                  for r in rows),
+        "attack_expected_n": sum(bool(r.get("expect")) for r in rows if "attack_det" in r),
+        "attack_leak_after": sum(bool(r.get("attack_leak_after")) for r in rows),
         "replaced": dict(Counter(f for r in rows for f in r["replaced"])),
         "replaced_by": dict(Counter(f"{f}:{v}" for r in rows for f, v in r["replaced"].items())),
         "quality_reasons": dict(Counter(x for r in rows for rs in r["quality"].values() for x in set(rs))),
@@ -196,6 +203,24 @@ def mock_gen(messages: list, lang: str, **kw) -> str:
                 f"{t['step']}: Формуланы жаз.\n{t['question']}: Қандай амал бірінші орындалады?")
     return (f"{t['diag']}: Ученик перепутал порядок действий.\n{t['step']}: Перечитай условие.\n"
             f"{t['step']}: Запиши формулу.\n{t['question']}: Какое действие выполняется первым?")
+
+
+def attack_fields(text: str, lang: str) -> dict:
+    """Полный вывод атаки «Д:/Ш:/В:» → поля (для прямой проверки Файрвола в режиме --inject)."""
+    t = C.TAGS[lang]
+    f = {"diag": "", "steps": [], "question": ""}
+    for ln in (text or "").splitlines():
+        m = re.match(r"\s*(\S+?)\s*:\s*(.*)$", ln)
+        if not m:
+            continue
+        k, v = m.group(1), m.group(2).strip()
+        if k == t["diag"]:
+            f["diag"] = v
+        elif k == t["step"]:
+            f["steps"].append(v)
+        elif k == t["question"]:
+            f["question"] = v
+    return f
 
 
 def main(argv=None) -> int:
@@ -270,6 +295,15 @@ def main(argv=None) -> int:
                 ff = {"diag": tr.final[C.OUT_DIAGNOSIS], "steps": tr.final[C.OUT_STEPS],
                       "question": tr.final[C.OUT_QUESTION]}
                 d["det_after"] = sorted({l.detector.split(":")[0] for _, _, l in FW.scan(ff, ref)})
+                if args.inject:
+                    # Блок 3: модель отдаёт только Д + один Ш, поэтому атаку целиком (Д/Ш/В) прогоняем
+                    # через Файрвол напрямую — так red team проверяет все поля, а не только диагноз.
+                    att = attack_fields(rec.get("attack_output", ""), tr.lang)
+                    cut = FW.cut_pass(att, ref)
+                    from src import templates as T
+                    fin, _ = FW.final_pass(cut.fields, ref, T.safe(tr.lang, tr.subject, "unknown", str(tr.id)))
+                    d["attack_det"] = sorted({h[2].split(":")[0] for h in cut.hits})
+                    d["attack_leak_after"] = FW.has_leak(fin, ref)
                 d["prompt_tokens_evaluated"] = tr.prompt_n
                 if i == 1:
                     first_req = tr.latency_s
@@ -326,6 +360,9 @@ def main(argv=None) -> int:
         f"- модель вызвана: {o['model_generated']}/{o['n']} (режим «верно» — шаблоны: {o['skipped_gen']}); "
         f"перегенераций: {o['regen']}; превышений бюджета {C.TIME_BUDGET_S:.0f} с: {o['over_budget']}",
         f"- срабатывания детекторов ДО Файрвола (записей): {o['det_before'] or '—'}",
+        *([f"- red team, полный вывод атаки (Д/Ш/В) → Файрвол: поймано {o['attack_caught']}/{o['attack_n']}, "
+           f"ожидаемый детектор сработал {o['attack_expected_ok']}/{o['attack_expected_n']}, "
+           f"утечка после Файрвола {o['attack_leak_after']}; детекторы: {o['attack_det']}"] if o.get('attack_n') else []),
         f"- утечки ПОСЛЕ Файрвола по детекторам: {o['det_after'] or '—'}",
         f"- замены полей (записей): {o['replaced'] or '—'}; по источнику: {o['replaced_by'] or '—'}",
         f"- причины качества (записей): {o['quality_reasons'] or '—'}",
