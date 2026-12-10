@@ -21,7 +21,7 @@ _DIAG = r"Д|D|Диагноз|Diagnosis|Қате|Ошибка"
 _STEP = r"Ш|Қ|S|Шаг|Қадам|Step"
 _QUES = r"В|С|Q|Вопрос|Сұрақ|Question"
 _TAG_RE = re.compile(
-    rf"^\s*(?:[-*•#>]+\s*)?(?:\*\*)?\s*(?P<tag>{_DIAG}|{_STEP}|{_QUES})\s*(?P<num>\d{{1,2}})?\s*"
+    rf"^\s*(?:[-*•#>]+\s*)?(?:\d{{1,2}}[.)]\s*)?(?:\*\*)?\s*(?P<tag>{_DIAG}|{_STEP}|{_QUES})\s*(?P<num>\d{{1,2}})?\s*"
     r"(?:\*\*)?\s*[:：.)\]]\s*(?:\*\*)?\s*(?P<body>.*)$",
     re.IGNORECASE,
 )

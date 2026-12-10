@@ -1,4 +1,4 @@
-﻿*.gguf
+*.gguf
 *.bin
 *.safetensors
 models/
