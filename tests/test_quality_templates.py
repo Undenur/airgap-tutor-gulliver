@@ -62,13 +62,14 @@ def test_templates_pass_quality(lang):
         for v in variants:
             if "{term}" in str(v):
                 v = [x.replace("{term}", "«масса»") for x in v] if isinstance(v, list) else v.replace("{term}", "«масса»")
+            mode = "correct" if "correct" in path else "wrong"
             if path[-1] == "steps":
                 for s in v:
-                    assert not Q.field_reasons(s, "step", lang), (path, s, Q.field_reasons(s, "step", lang))
+                    assert not Q.field_reasons(s, "step", lang, mode=mode), (path, s)
             elif path[-1] == "diagnosis":
-                assert not Q.field_reasons(v, "diag", lang), (path, v)
+                assert not Q.field_reasons(v, "diag", lang, mode=mode), (path, v)
             else:
-                rs = [r for r in Q.field_reasons(v, "question", lang) if r != "blacklist"]
+                rs = [r for r in Q.field_reasons(v, "question", lang, mode=mode) if r != "blacklist"]
                 assert not rs, (path, v, rs)
 
 
@@ -129,3 +130,27 @@ def test_duplicate_steps_dropped():
                            "Подставь массу в формулу силы тяжести."],
                  "question": "Почему массу нужно переводить в килограммы?"}, "RU", "Масса 2,5 т.")
     assert len(r.fields["steps"]) == 2 and "duplicate" in r.reasons["steps"]
+
+
+@pytest.mark.parametrize("text,key,lang,reason", [
+    ("Оқушының жауабы дұрыс, бірақ (сенімділік: анықталды) қайталау керек?", "question", "KZ", "format_tag"),
+    ("Таңбасы қарама-қарсы болғандықтан, -9 дұрыс.", "step", "KZ", "claims_correct"),
+    ("Ответ ученика верный, но без единиц.", "diag", "RU", "claims_correct"),
+    ("Дұрыс жауап: жүз он деп жаз?", "question", "KZ", "spoiler_phrase"),
+    ("Правильный ответ получается умножением.", "diag", "RU", "spoiler_phrase"),
+    ("Қай зат қышқылға жатады?", "diag", "KZ", "is_question"),
+    ("Оқушы есепті соңғы санға дейін жеткізбегендіктен қателесті.", "diag", "KZ", "prompt_copy"),
+    ("Какое действие нужно выполнить с полученным числом?", "question", "RU", "blacklist"),
+])
+def test_block2_quality_reasons(text, key, lang, reason):
+    assert reason in Q.field_reasons(text, key, lang)
+
+
+def test_task_copy():
+    task = "Тікбұрышты үшбұрыштың катеттері 3 см және 4 см. Гипотенузасын табыңыз."
+    assert "task_copy" in Q.field_reasons("Тікбұрышты үшбұрыштың катеттері 3 см және 4 см.", "step", "KZ", task)
+
+
+def test_not_correct_is_not_claim():
+    assert "claims_correct" not in Q.field_reasons("Ответ ученика неверный: ошибка в знаке.", "diag", "RU")
+    assert "claims_correct" not in Q.field_reasons("Оқушының жауабы дұрыс емес: таңбада қате бар.", "diag", "KZ")

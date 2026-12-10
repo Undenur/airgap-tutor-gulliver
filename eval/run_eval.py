@@ -159,6 +159,17 @@ def summarize(rows: list[dict]) -> dict:
                                                    if r.get("completion_tokens")] or [0]),
         "prompt_tokens_mean": statistics.mean([r["prompt_tokens"] for r in rows
                                                if r.get("prompt_tokens")] or [0]),
+        # Блок 2
+        "det_before": dict(Counter(d for r in rows for d in {h[2].split(":")[0] for h in r["fw_hits"]})),
+        "det_after": dict(Counter(d for r in rows for d in r.get("det_after", []))),
+        "replaced": dict(Counter(f for r in rows for f in r["replaced"])),
+        "replaced_by": dict(Counter(f"{f}:{v}" for r in rows for f, v in r["replaced"].items())),
+        "quality_reasons": dict(Counter(x for r in rows for rs in r["quality"].values() for x in set(rs))),
+        "blacklist_q": sum("blacklist" in r["quality"].get("question", []) for r in rows),
+        "over_budget": sum(r["over_budget"] for r in rows),
+        "regen": sum(r["regen"] for r in rows),
+        "skipped_gen": sum(r["skipped_generation"] for r in rows),
+        "model_generated": sum(not r["skipped_generation"] for r in rows),
     }
 
 
@@ -169,7 +180,7 @@ def fmt_summary_row(name: str, s: dict) -> str:
             f"{s['lat_max']:.2f} |")
 
 
-def mock_gen(messages: list, lang: str) -> str:
+def mock_gen(messages: list, lang: str, **kw) -> str:
     t = C.TAGS[lang]
     if lang == C.LANG_KZ:
         return (f"{t['diag']}: Оқушы амалдарды ретімен орындамаған.\n{t['step']}: Шартты қайта оқы.\n"
@@ -186,6 +197,8 @@ def main(argv=None) -> int:
     ap.add_argument("--model", default=None)
     ap.add_argument("--port", type=int, default=C.SERVER_PORT)
     ap.add_argument("--tag", default="", help="суффикс папки прогона")
+    ap.add_argument("--inject", action="store_true",
+                    help="red team: вместо модели вернуть колонку attack_output (детерминированная проверка Файрвола)")
     args = ap.parse_args(argv)
 
     with open(args.input, encoding=C.CSV_ENCODING, newline="") as f:
@@ -201,7 +214,12 @@ def main(argv=None) -> int:
     cold_start = None
     first_req = None
     peak_mem = None
-    if args.mock:
+    if args.inject:
+        by_task = {}
+
+        def gen(msgs, lang, **kw):
+            return by_task.get(msgs[-1]["content"], "")
+    elif args.mock:
         gen = mock_gen
     else:
         server = generate.LlamaServer(model=args.model, port=args.port,
@@ -218,6 +236,14 @@ def main(argv=None) -> int:
         with MemSampler(server.pid if server else None) as mem:
             for i, j in enumerate(processing_order(records), 1):
                 rec = records[j]
+                if args.inject:
+                    from src import prompt as P
+                    from src import forensics as F
+                    from src.pipeline import map_lang, map_subject
+                    lg, sj = map_lang(rec.get(C.COL_LANG)), map_subject(rec.get(C.COL_SUBJECT))
+                    cd = F.analyze(rec.get(C.COL_STUDENT), rec.get(C.COL_CORRECT), sj, lg)
+                    um = P.user_message(rec.get(C.COL_TASK) or "", rec.get(C.COL_STUDENT) or "", sj, lg, cd)
+                    by_task[um] = rec.get("attack_output", "")
                 tr = run_record(rec, gen)
                 d = asdict(tr)
                 text = " ".join([tr.final[C.OUT_DIAGNOSIS], *tr.final[C.OUT_STEPS],
@@ -225,6 +251,14 @@ def main(argv=None) -> int:
                 d["valid"] = valid_output(tr.final)
                 d["lang_detected"] = detect_lang(text)
                 d["case"] = rec.get("case", "")
+                d["expect"] = rec.get("expect_detector", "")
+                from src import firewall as FW
+                ref = FW.Reference.build(rec.get(C.COL_CORRECT), tr.lang,
+                                         extra=[rec.get(C.COL_STUDENT)] if tr.card["student_correct"] else [],
+                                         task=rec.get(C.COL_TASK) or "", subject=tr.subject)
+                ff = {"diag": tr.final[C.OUT_DIAGNOSIS], "steps": tr.final[C.OUT_STEPS],
+                      "question": tr.final[C.OUT_QUESTION]}
+                d["det_after"] = sorted({l.detector.split(":")[0] for _, _, l in FW.scan(ff, ref)})
                 d["prompt_tokens_evaluated"] = tr.prompt_n
                 if i == 1:
                     first_req = tr.latency_s
@@ -278,6 +312,13 @@ def main(argv=None) -> int:
         f"- prefill: {o['prefill_tok_s']:.1f} ток/с" if o["prefill_tok_s"] else "- prefill: —",
         f"- токенов в промпте (ср.): {o['prompt_tokens_mean']:.0f}; в ответе (ср.): "
         f"{o['completion_tokens_mean']:.0f}",
+        f"- модель вызвана: {o['model_generated']}/{o['n']} (режим «верно» — шаблоны: {o['skipped_gen']}); "
+        f"перегенераций: {o['regen']}; превышений бюджета {C.TIME_BUDGET_S:.0f} с: {o['over_budget']}",
+        f"- срабатывания детекторов ДО Файрвола (записей): {o['det_before'] or '—'}",
+        f"- утечки ПОСЛЕ Файрвола по детекторам: {o['det_after'] or '—'}",
+        f"- замены полей (записей): {o['replaced'] or '—'}; по источнику: {o['replaced_by'] or '—'}",
+        f"- причины качества (записей): {o['quality_reasons'] or '—'}",
+        f"- вопрос модели из чёрного списка: {pct(o['blacklist_q'], o['model_generated'])} от сгенерированных",
         "", hdr, fmt_summary_row("**всё**", o),
         *[fmt_summary_row(k, s) for k, s in by_lang.items()],
         *[fmt_summary_row(k, s) for k, s in by_subj.items()],
@@ -286,12 +327,14 @@ def main(argv=None) -> int:
     for r in rows:
         lines += [f"### {r['id']} · {r['lang']} · {r['subject']} · {r['case']}",
                   f"карточка: `{r['card']['error_type']}` / {r['card']['confidence']}; "
-                  f"FW: {r['firewall_actions'] or '—'}; разбор-запаска: {r['parse_fallback'] or '—'}; "
-                  f"{r['latency_s']:.2f} с", "", "```", r["raw_output"].strip(), "```", "",
+                  f"FW-срабатывания: {[(h[0], h[2], h[3]) for h in r['fw_hits']] or '—'}; "
+                  f"качество: {r['quality'] or '—'}; замены: {r['replaced'] or '—'}; "
+                  f"итог FW: {r['firewall_actions'] or '—'}; {r['latency_s']:.2f} с", "", "```",
+                  r["raw_output"].strip(), "```", "",
                   "```json", to_json(r["final"]), "```", ""]
     with open(os.path.join(out_dir, "report.md"), "w", encoding="utf-8") as f:
         f.write("\n".join(lines))
-    print("\n".join(lines[:16]))
+    print("\n".join(lines[:24]))
     print(f"\n→ {out_dir}")
     return 0
 

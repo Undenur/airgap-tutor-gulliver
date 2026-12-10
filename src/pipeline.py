@@ -132,9 +132,9 @@ def _model_fields(text: str, lang: str, mode: str, finish_reason: str | None):
     return fields, missing, truncated, pr
 
 
-def _process(fields: dict, ref, lang: str, task: str, missing: set, truncated):
+def _process(fields: dict, ref, lang: str, task: str, missing: set, truncated, mode: str = "wrong"):
     cut = firewall.cut_pass(fields, ref)
-    q = quality.check(cut.fields, lang, task, truncated)
+    q = quality.check(cut.fields, lang, task, truncated, mode)
     broken = set(cut.broken) | set(q.broken) | set(missing)
     return q.fields, broken, cut, q
 
@@ -181,7 +181,7 @@ def run_record(record: dict, gen: GenerateFn | None = None) -> Trace:
             f0, missing, trunc, pr = _model_fields(tr.raw_output, lang, mode, tr.finish_reason)
             tr.thinking_residue, tr.parse_fallback = pr.thinking_residue, sorted(missing)
             tr.parsed = f0
-            fields, broken, cut, q = _process(f0, ref, lang, task, missing, trunc)
+            fields, broken, cut, q = _process(f0, ref, lang, task, missing, trunc, mode)
             tr.leak_before = cut.leaked
             tr.fw_hits = list(cut.hits)
             tr.quality = q.reasons
@@ -194,7 +194,7 @@ def run_record(record: dict, gen: GenerateFn | None = None) -> Trace:
                                  t_max_predict_ms=int(max(left - 0.5, 0.5) * 1000))
                 text2 = _absorb(tr, res2)
                 f1, miss1, trunc1, _ = _model_fields(text2, lang, mode, tr.finish_reason)
-                fields2, broken2, cut2, _ = _process(f1, ref, lang, task, miss1, trunc1)
+                fields2, broken2, cut2, _ = _process(f1, ref, lang, task, miss1, trunc1, mode)
                 tr.fw_hits += [("regen:" + h[0],) + tuple(h[1:]) for h in cut2.hits]
                 for f in list(broken):
                     if f not in broken2:

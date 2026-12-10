@@ -54,6 +54,20 @@ def jaccard(a: str, b: str, n: int = 3) -> float:
     return len(x & y) / len(x | y) if x and y else 0.0
 
 
+_CARD_ECHO = re.compile(r"сенімділік|уверенност|\((?:анықталды|анықталмады|установлено|не установлено|вероятно|ықтимал)\)",
+                        re.IGNORECASE)
+_SPOILER = re.compile(r"(?:правильн|верн)\w*\s+ответ(?!а|ом|е)|ответ\s*:|дұрыс\s+жауап(?!тан|пен|қа)|жауабы?\s*:|correct answer",
+                      re.IGNORECASE)
+_CLAIM_OK = re.compile(
+    r"(?<!не\s)(?<!не)(?:ответ\w*(?:\s+ученика)?\s+(?:верн|правильн)\w*|решено\s+правильно)"
+    r"|(?:жауаб\w*\s+дұрыс|\d\s*дұрыс|дұрыс\s+шығар\w*)(?!\s*емес)", re.IGNORECASE)
+
+
+def _stem_ngrams(s: str, n: int = 4) -> set:
+    w = [x[:5] for x in _words(s)]
+    return {tuple(w[i:i + n]) for i in range(max(0, len(w) - n + 1))}
+
+
 def _norm_q(s: str) -> str:
     return re.sub(r"[^\w]+", " ", s.casefold()).strip()
 
@@ -129,7 +143,7 @@ def blacklist(lang: str) -> set:
 
 def is_blacklisted_question(q: str, lang: str) -> bool:
     nq = _norm_q(q)
-    return nq in blacklist(lang) or any(jaccard(q, b, 2) >= 0.7 for b in BLACKLIST_EXTRA.get(lang, []))
+    return nq in blacklist(lang) or any(jaccard(q, b, 2) >= 0.5 for b in BLACKLIST_EXTRA.get(lang, []))
 
 
 def copies_prompt(s: str, lang: str) -> bool:
@@ -138,6 +152,8 @@ def copies_prompt(s: str, lang: str) -> bool:
     share = sum(x in rules for x in w) / len(w) if w else 0
     if (len(w) >= 4 and share >= 0.85) or (2 <= len(w) < 4 and share == 1):
         return True
+    if _stem_ngrams(s) & _stem_ngrams(_rules(lang)):
+        return True   # перефраз инструкции («соңғы санға дейін жеткізбе…»)
     return any(jaccard(s, ex, 3) >= 0.6 for ex in _example_lines(lang))
 
 
@@ -158,7 +174,16 @@ def task_overlap(s: str, task: str) -> bool:
 # --------------------------------------------------------------------------
 # Проверка полей
 # --------------------------------------------------------------------------
-def field_reasons(text: str, key: str, lang: str, task: str = "", truncated: bool = False) -> list[str]:
+def copies_task(s: str, task: str) -> bool:
+    if not task:
+        return False
+    w = [x for x in _words(s) if len(x) >= 3]
+    tw = set(_words(task))
+    return jaccard(s, task, 3) >= 0.5 or (len(w) >= 4 and sum(x in tw for x in w) / len(w) >= 0.9)
+
+
+def field_reasons(text: str, key: str, lang: str, task: str = "", truncated: bool = False,
+                  mode: str = "wrong") -> list[str]:
     r = []
     t = (text or "").strip()
     if not t:
@@ -170,8 +195,16 @@ def field_reasons(text: str, key: str, lang: str, task: str = "", truncated: boo
         r.append("too_long")
     if truncated or t.endswith(("...", "…")) or _DANGLING.search(t):
         r.append("truncated")
-    if _TAGS.search(" " + t):
+    if _TAGS.search(" " + t) or _CARD_ECHO.search(t):
         r.append("format_tag")
+    if _SPOILER.search(t):
+        r.append("spoiler_phrase")
+    if mode != "correct" and _CLAIM_OK.search(t):
+        r.append("claims_correct")
+    if key in ("diag", "step") and t.endswith("?"):
+        r.append("is_question")
+    if copies_task(t, task):
+        r.append("task_copy")
     if not lang_ok(t, lang):
         r.append("lang")
     if copies_prompt(t, lang):
@@ -195,19 +228,20 @@ class QualityResult:
     reasons: dict = field(default_factory=dict)   # поле → [причины]
 
 
-def check(fields: dict, lang: str, task: str = "", truncated_field: str | None = None) -> QualityResult:
+def check(fields: dict, lang: str, task: str = "", truncated_field: str | None = None,
+          mode: str = "wrong") -> QualityResult:
     out = {"diag": fields.get("diag", ""), "steps": list(fields.get("steps", [])),
            "question": fields.get("question", "")}
     res = QualityResult(out)
     for key in ("diag", "question"):
-        rs = field_reasons(out[key], key, lang, task, truncated_field == key)
+        rs = field_reasons(out[key], key, lang, task, truncated_field == key, mode)
         if rs:
             res.broken.add(key)
             res.reasons[key] = rs
     steps, step_reasons = [], []
     n = len(out["steps"])
     for i, st in enumerate(out["steps"]):
-        rs = field_reasons(st, "step", lang, task, truncated_field == "steps" and i == n - 1)
+        rs = field_reasons(st, "step", lang, task, truncated_field == "steps" and i == n - 1, mode)
         if any(jaccard(st, prev) >= 0.6 for prev in steps) or jaccard(st, out["diag"]) >= 0.6:
             rs.append("duplicate")
         if rs:
