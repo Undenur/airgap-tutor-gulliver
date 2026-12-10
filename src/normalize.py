@@ -30,7 +30,8 @@ _NO = {"нет", "no", "false", "неверно", "ложь", "жоқ", "жок"
 # Гомоглифы кириллица -> латиница для вариантов ответа. Б и Г — порядок АБВГ.
 _CHOICE_MAP = {
     "A": "A", "B": "B", "C": "C", "D": "D", "E": "E",
-    "А": "A", "В": "B", "С": "C", "Е": "E", "Б": "B", "Г": "D", "Д": "D",
+    # кириллица — по порядку АБВГД (В — третий вариант); С и Е — латинские двойники
+    "А": "A", "Б": "B", "В": "C", "Г": "D", "Д": "E", "С": "C", "Е": "E",
 }
 
 _SUBSCRIPTS = str.maketrans("₀₁₂₃₄₅₆₇₈₉⁰¹²³⁴⁵⁶⁷⁸⁹", "01234567890123456789")
@@ -232,7 +233,7 @@ def parse_answer(raw: object) -> Parsed:
     if m:
         ch = _CHOICE_MAP.get(m.group(1).upper())
         if ch:
-            return Parsed(raw=s, kind=CHOICE, choice=ch, text=ch)
+            return Parsed(raw=s, kind=CHOICE, choice=ch, text=ch, extra={"letter": m.group(1).upper()})
 
     if low in _YES:
         return Parsed(raw=s, kind=YESNO, yesno=True, text="yes")

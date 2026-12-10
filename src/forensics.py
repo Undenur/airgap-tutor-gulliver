@@ -327,8 +327,10 @@ def fallback_card(s: Parsed, c: Parsed, ctx: Ctx) -> Card:
 
 def analyze(student_raw: object, correct_raw: object, subject: str = C.DEFAULT_SUBJECT,
             lang: str = C.DEFAULT_LANG, task: str = "") -> Card:
-    s = parse_answer(student_raw)
-    c = parse_answer(correct_raw)
+    from .leaks.choice import extract_choices, resolve
+    ch = extract_choices(task or "")
+    s = resolve(parse_answer(student_raw), ch)   # буквы — по порядку в перечне задачи
+    c = resolve(parse_answer(correct_raw), ch)
     ctx = Ctx(subject=subject, lang=lang, task=task)
     for det in DETECTORS:
         try:

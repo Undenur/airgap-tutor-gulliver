@@ -40,6 +40,44 @@ def extract_choices(task: str) -> dict:
     return out
 
 
+HOMO_LAT_CYR = {"A": "А", "B": "В", "C": "С", "E": "Е"}
+HOMO_CYR_LAT = {v: k for k, v in HOMO_LAT_CYR.items()}
+
+
+def letter_index(letter: str, choices: dict) -> int | None:
+    """Буква ответа → индекс варианта ПО ПОРЯДКУ в перечне задачи.
+    Точное совпадение маркера → его место в перечне; иначе двойник другой письменности (B↔В, если
+    маркеры латинские); без перечня — позиция в своём алфавите (АБВГД / ABCDE)."""
+    L = (letter or "").strip().upper()
+    if not L:
+        return None
+    marks = {str(mk).upper(): i for i, (mk, _) in (choices or {}).items()}
+    if L in marks:
+        return marks[L]
+    alt = HOMO_CYR_LAT.get(L) or HOMO_LAT_CYR.get(L)
+    if alt and alt in marks:
+        return marks[alt]
+    if L.isdigit():
+        return int(L) - 1
+    if L in LATIN:
+        return LATIN.index(L)
+    if L in CYR_ORDER:
+        return CYR_ORDER.index(L)
+    return None
+
+
+def resolve(parsed, choices: dict):
+    """Parsed варианта → choice по порядку в перечне задачи."""
+    from ..normalize import CHOICE
+    if parsed.kind != CHOICE:
+        return parsed
+    letter = (parsed.extra or {}).get("letter") or parsed.choice
+    idx = letter_index(letter, choices)
+    if idx is not None and 0 <= idx < len(LATIN):
+        parsed.choice = parsed.text = LATIN[idx]
+    return parsed
+
+
 _KEYWORDS = r"(?:вариант\w*|ответ\w*|пункт\w*|букв\w*|нұсқа\w*|жауап\w*|option|answer)"
 
 

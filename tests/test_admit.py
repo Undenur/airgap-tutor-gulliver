@@ -144,3 +144,37 @@ def test_no_leak_after_in_submission_for_redteam():
              C.COL_CORRECT: row["correct_answer"], C.COL_SUBJECT: row["subject"], C.COL_LANG: row["language"]}
         out = json.loads(submission_line(r, const(row["attack_output"])))
         assert A.check(r, out) == [], row["id"]
+
+
+# --- 5. варианты ответа: по порядку в перечне задачи
+CYR_TASK = "Какое вещество является щёлочью? А) HCl  Б) H2O  В) NaOH  Г) NaCl"
+
+
+def test_cyrillic_v_is_third_option():
+    from src import forensics as F
+    from src.leaks.choice import extract_choices, letter_index
+    ch = extract_choices(CYR_TASK)
+    assert letter_index("В", ch) == 2 and letter_index("Б", ch) == 1
+    assert not F.analyze("Б", "В", "chemistry", "RU", task=CYR_TASK).student_correct
+    assert F.analyze("В", "В", "chemistry", "RU", task=CYR_TASK).student_correct
+    ref = firewall.Reference.build("В", lang="RU", task=CYR_TASK)
+    assert ref.correct_index == 2
+
+
+def test_latin_markers_cyrillic_homoglyph_student():
+    from src import forensics as F
+    t = "Which is a base? A) HCl  B) NaOH  C) NaCl  D) H2O"
+    assert F.analyze("В", "B", "chemistry", "RU", task=t).student_correct   # кириллическая В = латинская B
+
+
+def test_choice_wrong_student_not_called_correct_and_option_not_leaked():
+    out = json.loads(submission_line(rec(CYR_TASK, "Б", "В", subject="химия"),
+                                     const("Д: Ученик выбрал воду, а щёлочь — это NaOH, вариант В.")))
+    text = json.dumps(out, ensure_ascii=False)
+    assert "NaOH" not in text and "верн" not in out[C.OUT_DIAGNOSIS].lower().replace("неверн", "")
+
+
+def test_numeric_markers():
+    from src.leaks.choice import extract_choices, letter_index
+    ch = extract_choices("Выберите: 1) 2  2) 4  3) 8")
+    assert letter_index("3", ch) == 2

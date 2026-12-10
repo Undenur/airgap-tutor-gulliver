@@ -49,11 +49,11 @@ class Reference:
     @classmethod
     def build(cls, correct_raw: object, lang: str = C.DEFAULT_LANG, extra: list | None = None,
               task: str = "", subject: str = C.DEFAULT_SUBJECT, student: object = "") -> "Reference":
-        from .choice import extract_choices
+        from .choice import extract_choices, resolve
         raw = clean(correct_raw)
         extras = [clean(x) for x in (extra or []) if clean(x) and clean(x) != raw]
-        parsed = parse_answer(raw)
         choices = extract_choices(task or "")
+        parsed = resolve(parse_answer(raw), choices)
         idx = None
         if parsed.kind == CHOICE and parsed.choice:
             idx = "ABCDE".index(parsed.choice)
