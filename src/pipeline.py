@@ -264,7 +264,7 @@ def run_record(record: dict, gen: GenerateFn | None = None) -> Trace:
             tr.skipped_generation = True
         else:
             left = C.TIME_BUDGET_S - (time.perf_counter() - t0)
-            res = _call_gen(gen, msgs, lang, t_max_predict_ms=int(max(left - 0.5, 1.0) * 1000))
+            res = _call_gen(gen, msgs, lang, t_max_predict_ms=int(max(min(left - 2.5, C.GEN_PREDICT_CAP_S), 1.0) * 1000))
             tr.raw_output = _absorb(tr, res)
             d, s, tr.thinking_residue = parse_diag(tr.raw_output, lang)
             tr.parsed = {"diag": d, "steps": [s] if s else []}
