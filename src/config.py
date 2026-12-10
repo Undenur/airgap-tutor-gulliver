@@ -1,0 +1,140 @@
+"""Единый конфиг. Когда придут официальные CSV — меняем только этот файл.
+
+Все имена колонок, значения языков/предметов, выходные ключи и параметры
+инференса живут здесь. Остальной код импортирует их отсюда.
+"""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+# --------------------------------------------------------------------------
+# Входной CSV
+# --------------------------------------------------------------------------
+COL_ID = "id"
+COL_TASK = "task"              # условие задачи
+COL_STUDENT = "student_answer"  # ответ ученика
+COL_CORRECT = "correct_answer"  # верный ответ (видят ТОЛЬКО forensics и firewall)
+COL_SUBJECT = "subject"
+COL_LANG = "language"
+
+INPUT_COLUMNS = [COL_ID, COL_TASK, COL_STUDENT, COL_CORRECT, COL_SUBJECT, COL_LANG]
+CSV_ENCODING = "utf-8-sig"  # переварит и BOM, и обычный utf-8
+CSV_DELIMITER = ","
+
+# --------------------------------------------------------------------------
+# Языки и предметы: сырые значения из CSV -> канонический код
+# --------------------------------------------------------------------------
+LANG_RU = "RU"
+LANG_KZ = "KZ"
+LANG_ALIASES = {
+    LANG_RU: ["ru", "rus", "рус", "русский", "russian", "рус.", "орыс", "орысша"],
+    LANG_KZ: ["kz", "kk", "kaz", "қаз", "каз", "казахский", "қазақ", "қазақша",
+              "қазақ тілі", "kazakh", "kz-kz", "kk-kz"],
+}
+DEFAULT_LANG = LANG_RU
+
+SUBJ_MATH = "math"
+SUBJ_PHYS = "physics"
+SUBJ_CHEM = "chemistry"
+SUBJ_CS = "cs"
+SUBJECT_ALIASES = {
+    SUBJ_MATH: ["math", "mathematics", "математика", "матем", "алгебра", "геометрия"],
+    SUBJ_PHYS: ["physics", "phys", "физика"],
+    SUBJ_CHEM: ["chemistry", "chem", "химия"],
+    SUBJ_CS: ["cs", "informatics", "computer science", "информатика", "инфо", "programming"],
+}
+DEFAULT_SUBJECT = SUBJ_MATH
+
+# --------------------------------------------------------------------------
+# Выход
+# --------------------------------------------------------------------------
+OUT_DIAGNOSIS = "diagnosis"
+OUT_STEPS = "steps"
+OUT_QUESTION = "question"
+OUT_KEYS = [OUT_DIAGNOSIS, OUT_STEPS, OUT_QUESTION]
+STEPS_AS_LIST = True        # True: list[str]; False: одна строка, шаги через STEPS_JOINER
+STEPS_JOINER = "\n"
+MIN_STEPS = 2
+MAX_STEPS = 4
+
+OUTPUT_FORMAT = os.environ.get("TUTOR_OUTPUT_FORMAT", "csv")  # "csv" | "jsonl"
+OUT_COL_ID = COL_ID
+OUT_COL_JSON = "output"     # в CSV: колонка со строкой JSON
+OUTPUT_ALSO_FLAT_COLUMNS = False  # дублировать поля отдельными колонками в CSV
+
+# --------------------------------------------------------------------------
+# Модель
+# --------------------------------------------------------------------------
+# Проверено 2026-12-10: unsloth/Qwen3.5-0.8B-GGUF содержит все три кванта.
+# Запасные: bartowski/Qwen_Qwen3.5-0.8B-GGUF (префикс Qwen_), ggml-org (только Q8_0/Q4_0).
+MODEL_REPO = "unsloth/Qwen3.5-0.8B-GGUF"
+MODEL_FILES = {
+    "Q8_0": "Qwen3.5-0.8B-Q8_0.gguf",      # 811 843 840 байт
+    "Q5_K_M": "Qwen3.5-0.8B-Q5_K_M.gguf",  # 590 057 728 байт
+    "Q4_K_M": "Qwen3.5-0.8B-Q4_K_M.gguf",  # 532 517 120 байт
+}
+MODEL_QUANT = os.environ.get("TUTOR_QUANT", "Q8_0")
+MODEL_DIR = os.environ.get("TUTOR_MODEL_DIR", str(ROOT / "models"))
+
+
+def model_path(quant: str | None = None) -> str:
+    override = os.environ.get("TUTOR_MODEL")
+    if override:
+        return override
+    return str(Path(MODEL_DIR) / MODEL_FILES[quant or MODEL_QUANT])
+
+
+# --------------------------------------------------------------------------
+# llama-server
+# --------------------------------------------------------------------------
+LLAMA_SERVER_BIN = os.environ.get("LLAMA_SERVER", "llama-server")
+SERVER_HOST = os.environ.get("TUTOR_HOST", "127.0.0.1")
+SERVER_PORT = int(os.environ.get("TUTOR_PORT", "8080"))
+SERVER_THREADS = int(os.environ.get("TUTOR_THREADS", "4"))
+SERVER_THREADS_BATCH = int(os.environ.get("TUTOR_THREADS_BATCH", "4"))
+SERVER_CTX = int(os.environ.get("TUTOR_CTX", "2048"))
+SERVER_PARALLEL = int(os.environ.get("TUTOR_PARALLEL", "1"))
+SERVER_BATCH = 512
+SERVER_EXTRA_ARGS: list[str] = [
+    "--no-webui",
+    "--jinja",                # нужен для chat_template_kwargs (enable_thinking)
+    "--cache-reuse", "256",   # переиспользование кэша префикса (проверяем в bench)
+    "--reasoning", "off",     # подстраховка к chat_template_kwargs enable_thinking=false
+]
+# Сборка llama.cpp, под которую проверены флаги (docker/Dockerfile, WSL2-инструкции).
+LLAMA_CPP_TAG = "b13132"
+SERVER_STARTUP_TIMEOUT_S = 180
+SERVER_HEALTH_INTERVAL_S = 0.25
+
+# --------------------------------------------------------------------------
+# Генерация
+# --------------------------------------------------------------------------
+GEN_MAX_TOKENS = 200
+GEN_TEMPERATURE = 0.2
+GEN_TOP_P = 0.9
+GEN_TOP_K = 20
+GEN_REPEAT_PENALTY = 1.05
+GEN_SEED = 42
+GEN_ENABLE_THINKING = False
+REQUEST_TIMEOUT_S = 60
+# GBNF-грамматика формата Д/Ш×(2–4)/В: модель физически не может выдать мусор,
+# а генерация заканчивается сразу после вопроса (экономия токенов).
+GEN_USE_GRAMMAR = os.environ.get("TUTOR_GRAMMAR", "1") == "1"
+GRAMMAR_MAX_STEPS = 3          # грамматика разрешает MIN_STEPS..это (≤ MAX_STEPS)
+GRAMMAR_DIAG_CHARS = (10, 220)  # длины строк в символах
+GRAMMAR_STEP_CHARS = (8, 160)
+GRAMMAR_QUESTION_CHARS = (8, 160)
+PROMPT_WITH_EXAMPLE = os.environ.get("TUTOR_EXAMPLE", "1") == "1"
+# Стоп после блока вопроса: модель обычно начинает новую запись / повтор.
+GEN_STOP = ["\n\n\n", "<|im_end|>", "</s>", "\nЗадача:", "\nЕсеп:", "\n###"]
+
+# --------------------------------------------------------------------------
+# Метки размеченного формата ответа модели (D/S/Q)
+# --------------------------------------------------------------------------
+TAGS = {
+    LANG_RU: {"diag": "Д", "step": "Ш", "question": "В"},
+    LANG_KZ: {"diag": "Д", "step": "Қ", "question": "С"},  # Диагноз / Қадам / Сұрақ
+}

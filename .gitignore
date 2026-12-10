@@ -1,0 +1,14 @@
+﻿*.gguf
+*.bin
+*.safetensors
+models/
+__pycache__/
+*.pyc
+.venv/
+venv/
+.env
+vendor/
+eval/runs/*
+!eval/runs/.gitkeep
+*.part
+.pytest_cache/
