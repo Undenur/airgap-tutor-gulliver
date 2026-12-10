@@ -15,7 +15,7 @@
 ## Для жюри: сборка и запуск
 
 Образ строится `FROM ghcr.io/pavlentiyys/ai-hackathon-base:latest` (корневой `Dockerfile`). Модель —
-`models/model.gguf` из [релиза](https://github.com/Undenur/airgap-tutor-gulliver/releases) (тот же файл, что
+`models/model.gguf` из [релиза `model-q5_k_m`](https://github.com/Undenur/airgap-tutor-gulliver/releases/tag/model-q5_k_m) (тот же файл, что
 `Qwen3.5-0.8B-Q5_K_M.gguf` из `unsloth/Qwen3.5-0.8B-GGUF`, SHA-256 `c3ef5827…0581b`; см. `kaggle/`).
 Блок ниже — официальный запуск из ТЗ (сеть без интернета, `--read-only`) и бенч организаторов из той же сети;
 CI выполняет его **дословно** на свежем clone (job `readme-scenario`).
@@ -23,7 +23,7 @@ CI выполняет его **дословно** на свежем clone (job `
 <!-- organizer-start -->
 ```bash
 mkdir -p models
-[ -s models/model.gguf ] || curl -L --fail -o models/model.gguf https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q5_K_M.gguf
+[ -s models/model.gguf ] || curl -L --fail -o models/model.gguf https://github.com/Undenur/airgap-tutor-gulliver/releases/download/model-q5_k_m/model.gguf
 echo "c3ef5827b322c4be08a3a26ce424460d8b37daf593356c2cc1f4e40a7ab0581b  models/model.gguf" | sha256sum -c
 docker build -t team-image .
 docker network create --internal evalnet
