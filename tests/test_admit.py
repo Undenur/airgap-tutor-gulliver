@@ -394,3 +394,13 @@ def test_model_number_words_and_prescriptions_dropped(raw):
     tr = run_record(rec("Сколько электронов на внешнем уровне у натрия?", "2", "1", lang, "химия"), const(raw))
     d = tr.final[C.OUT_DIAGNOSIS]
     assert "один электрон" not in d and "нужно умножить" not in d and "екі атом" not in d
+
+
+def test_no_semicolon_period_and_no_choice_echo():
+    from src.pipeline import run_record
+    tr = run_record(rec("Масса груза 2,5 т. Найдите силу тяжести (g = 10 Н/кг).", "25 Н", "25000 Н"),
+                    const("Д: Ученик перепутал порядок величин при переводе, но не вычислил результат;"))
+    assert ";." not in tr.final[C.OUT_DIAGNOSIS]
+    tr = run_record(rec("Қай зат сілтіге жатады? A) HCl  B) NaOH  C) NaCl  D) H2O", "D", "B", "kz", "химия"),
+                    const("Д: Оқушы заттардың қайсысы сілтіге жатқан нұсқасын таңдаған."))
+    assert "таңдаған" not in tr.final[C.OUT_DIAGNOSIS]

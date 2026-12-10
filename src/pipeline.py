@@ -179,7 +179,7 @@ def _lower_first(s: str) -> str:
 
 
 def _ensure_period(s: str) -> str:
-    s = s.strip()
+    s = s.strip().rstrip(";:,—- ").strip()
     return s if s.endswith((".", "!", "?", "…")) else s + "."
 
 
@@ -249,7 +249,9 @@ _NUM_WORD = re.compile(
     r"бір|екі|үш|төрт|бес|алты|жеті|сегіз|тоғыз|он|жүз|мың|жарты|ширек)\b", re.IGNORECASE)
 _ONE_OF = re.compile(r"\b(?:одн\w*\s+из|бір(?:і|інде|ін)\b)", re.IGNORECASE)
 # Предписание в диагнозе («нужно умножить стороны») — готовое действие; диагноз только описывает ошибку.
-_PRESCRIBE = re.compile(r"\b(?:нужно|надо|следует|необходимо|должен|должна|керек|қажет)\b", re.IGNORECASE)
+_PRESCRIBE = re.compile(r"\b(?:нужно|надо|следует|необходимо|должен|должна|керек|қажет)\b"
+                        # описание выбора ученика как категории («выбрал вариант щёлочи») — подаёт неверное как факт
+                        r"|\bвыбрал\w*|\bтаңда\w*", re.IGNORECASE)
 
 
 def strip_claims(text: str) -> str:
