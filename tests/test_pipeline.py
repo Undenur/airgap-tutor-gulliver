@@ -175,7 +175,7 @@ def test_yesno_binary_mode_no_model():
 
 
 def test_inconsistent_model_diag_replaced():
-    g = gen_const("Д: Ученик неправильно применил формулу F = mg, перепутав силу и вес.")
+    g = gen_const("Д: Ученик перепутал силу тяжести и вес тела.")
     tr = run_record(rec(student="25 Н", correct="25000 Н", subject="физика",
                         task="Масса груза 2,5 т. Найдите силу тяжести (g = 10 Н/кг)."), g)
     assert tr.sources["diag"] == "template" and "inconsistent_with_forensics" in tr.quality["diag"]

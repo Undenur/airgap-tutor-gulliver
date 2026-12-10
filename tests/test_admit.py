@@ -227,3 +227,24 @@ def test_sympy_guard_rejects(expr):
 def test_sympy_guard_allows_simple():
     from src.leaks import expr as E
     assert E.evaluate("3*4") == [12.0] and E.evaluate("2x = 6") == [3.0]
+
+
+# --- 9. диагноз модели без формул и утверждений о законах
+@pytest.mark.parametrize("text,kept", [
+    ("Ученик не перевёл тонны. Сила тяжести не зависит от массы.", "Ученик не перевёл тонны."),
+    ("Ученик ошибся: F = mg даёт другое.", ""),
+    ("Оқушы бірліктерді аудармаған. Күш массаға тәуелді емес.", "Оқушы бірліктерді аудармаған."),
+    ("Ученик применил закон Ома: I × R.", ""),
+    ("Ученик пропустил перевод граммов в килограммы.", "Ученик пропустил перевод граммов в килограммы."),
+])
+def test_strip_claims(text, kept):
+    from src.pipeline import strip_claims
+    assert strip_claims(text) == kept
+
+
+def test_units_diag_with_false_law_replaced_by_template():
+    r = rec("Масса груза 2,5 т. Найдите силу тяжести (g = 10 Н/кг).", "25 Н", "25000 Н", subject="физика")
+    from src.pipeline import run_record
+    tr = run_record(r, const("Д: Ученик перепутал порядок величин, а в формуле F = mg сила не зависит от массы."))
+    d = tr.final[C.OUT_DIAGNOSIS]
+    assert "F = mg" not in d and "не зависит" not in d and d.startswith("Ответ неверный:")

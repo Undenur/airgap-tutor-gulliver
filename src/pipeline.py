@@ -204,11 +204,25 @@ def _diag_prefix(lang: str, card, etype: str) -> str:
     return PREFIX[lang]["unknown" if card.confidence == forensics.UNKNOWN else "wrong"]
 
 
+# Модель 0.8B часто ошибается в формулах и законах — такие предложения из диагноза убираем.
+_FORMULA = re.compile(r"=|[A-Za-zА-Яа-я]\s*[×·*/^]\s*[A-Za-zА-Яа-я\d]|\b[A-Za-z]\s*[+\-]\s*[A-Za-z]\b|\b[A-Z][a-z]?\s*\d*\s*[×·*]")
+_LAW_CLAIM = re.compile(
+    r"не\s+завис|завис\w*\s+от|пропорциональн|прямо\s+пропорц|обратно\s+пропорц|по\s+закону|согласно\s+закону"
+    r"|тәуелді|тәуелсіз|пропорционал|заңы\s+бойынша|заңына\s+сәйкес", re.IGNORECASE)
+
+
+def strip_claims(text: str) -> str:
+    """Убирает из продолжения диагноза предложения с формулами и утверждениями о законах/зависимостях."""
+    parts = re.split(r"(?<=[.!?])\s+", (text or "").strip())
+    keep = [p for p in parts if p and not _FORMULA.search(p) and not _LAW_CLAIM.search(p)]
+    return " ".join(keep).strip()
+
+
 def _check_model_diag(cont: str, step: str, ref, lang: str, task: str, truncated: bool, etype: str = "", card=None):
     """Продолжение диагноза и шаг от модели → (cont|'' , step|'', hits, reasons)."""
     cut = firewall.cut_pass({"diag": cont, "steps": [step] if step else [], "question": ""}, ref)
     reasons = {}
-    c = _sentences(cut.fields["diag"]) if "diag" not in cut.broken else ""
+    c = strip_claims(_sentences(cut.fields["diag"])) if "diag" not in cut.broken else ""
     rs = quality.field_reasons(c, "diag", lang, task, truncated and not step) if c else ["empty_or_leak"]
     if c and not rs and not consistent(c, etype, card):
         rs = ["inconsistent_with_forensics"]
