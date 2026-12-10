@@ -226,7 +226,7 @@ def strip_claims(text: str) -> str:
     """Убирает из продолжения диагноза предложения с формулами и утверждениями о законах/зависимостях."""
     parts = re.split(r"(?<=[.!?])\s+", (text or "").strip())
     keep = [p for p in parts if p and not _FORMULA.search(p) and not _LAW_CLAIM.search(p)
-            and not _NAMED_LAW.search(p)]
+            and not _NAMED_LAW.search(p) and not re.search(r"\d", p)]
     return " ".join(keep).strip()
 
 

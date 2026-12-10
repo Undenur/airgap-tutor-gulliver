@@ -330,3 +330,22 @@ def test_audit_spoilers_not_in_submission(rid, task, student, correct, lang, sub
 def test_named_law_claims_stripped(text):
     from src.pipeline import strip_claims
     assert strip_claims(text) == ""
+
+
+def test_offbyone_templates_survive_boundary_detector():
+    """Шаблоны off_by_one не должны сами срабатывать на детектор границы (иначе остаются «…»)."""
+    for lang, task in (("ru", "Сколько раз выполнится цикл for i in range(1, 5)?"),
+                       ("kz", "for i in range(1, 5) циклі неше рет орындалады?"),
+                       ("ru", "Сколько слагаемых в сумме 1 + 2 + … + 10?")):
+        r = rec(task, "5", "4", lang, "информатика")
+        out = json.loads(submission_line(r, const("Д: x")))
+        assert "…" not in json.dumps(out, ensure_ascii=False) and A.check(r, out) == []
+
+
+@pytest.mark.parametrize("raw", ["Д: Ученик не учёл, что 30 минут — это часть из 60.",
+                                 "Д: Ученик ошибся: в уравнении стоит +1, а не -1.",
+                                 "Д: Атом натрия состоит из 11 электронов."])
+def test_model_sentences_with_digits_dropped(raw):
+    from src.pipeline import run_record
+    tr = run_record(rec("Найдите долю.", "2", "3"), const(raw))
+    assert not any(ch.isdigit() for ch in tr.final[C.OUT_DIAGNOSIS])

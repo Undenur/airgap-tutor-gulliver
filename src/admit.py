@@ -84,6 +84,8 @@ def check(record: dict, out: dict) -> list[str]:
             bad.append("steps_dup")
     if bad:
         return bad
+    if any("…" in t or "..." in t for t in [f["diag"], f["question"], *st]):
+        return ["ellipsis"]
     for t in [f["diag"], f["question"], *st]:
         if not quality.lang_ok(t, lang):
             bad.append("lang")
