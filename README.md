@@ -137,13 +137,44 @@ python predict.py --input data/check.csv --output predictions.jsonl        # JSO
   вопрос с «?», язык записи, повторная проверка Файрволом всех полей вместе; провал → нейтральный безопасный ответ;
 - `from src.pipeline import predict_one` — одна запись (dict с колонками из конфига) → dict ответа.
 
-## Когда придут официальные данные
+## Если формат организаторов другой
 
-Правим **только** `src/config.py` (и кладём CSV в `data/`):
+Код менять не нужно — всё переключается флагами `predict.py` (или переменными окружения, или `src/config.py`).
 
-- `COL_*` — имена входных колонок; `LANG_ALIASES`, `SUBJECT_ALIASES` — значения языков/предметов;
-- `OUT_KEYS` / `OUT_DIAGNOSIS` / `OUT_STEPS` / `OUT_QUESTION` — ключи JSON, `STEPS_AS_LIST` — шаги списком или строкой;
-- `OUTPUT_FORMAT`, `OUT_COL_ID`, `OUT_COL_JSON` — формат файла ответа.
+1. **Посмотреть структуру файла** (5 минут, модель не нужна):
+   ```bash
+   python scripts/inspect_data.py data/check.csv
+   ```
+   Печатает соответствие колонок «файл → канон», доли языков/предметов (как в файле и после нормализации),
+   типы эталонов и ответов, пустые эталоны, долю бинарного режима, примеры строк. Нераспознанные метки
+   помечены `!`.
+2. **Колонки не распознались** (`[error] Не найдены колонки …`) — указать явно:
+   ```bash
+   python predict.py -i data/check.csv -o out.csv --col task=Условие --col student_answer="Ответ ученика" \
+       --col correct_answer=Эталон --col id=№
+   ```
+   Каноны: `id, task, student_answer, correct_answer, subject, language`. То же через окружение:
+   `TUTOR_COLUMNS="task=Условие;student_answer=Ответ ученика"`. Без колонки эталона работает режим
+   «без эталона» (нейтральные подсказки); без языка — язык определяется по тексту.
+3. **Новые значения языка/предмета** (`!` в выводе шага 1) — дописать в `LANG_ALIASES` / `SUBJECT_ALIASES`
+   в `src/config.py`. Нераспознанная метка языка не ломает прогон: язык берётся по тексту.
+4. **Другой формат файла ответа**:
+
+   | нужно | флаги |
+   |---|---|
+   | CSV `id,output` (строка JSON) | по умолчанию |
+   | JSONL `{"id", "diagnosis", "steps", "question"}` | `--format jsonl` |
+   | JSONL ровно с тремя ключами | `--format jsonl3` |
+   | JSONL `{"id", "output": {…}}` | `--format jsonl-nested` |
+   | другие имена ключей JSON | `--out-key diagnosis=diag --out-key steps=hints` (или `TUTOR_OUT_KEYS="steps=hints"`) |
+   | другое имя колонки id / JSON | `--out-id item_id --out-col answer` (или `TUTOR_OUT_ID`, `TUTOR_OUT_COL`) |
+   | поля ещё и отдельными колонками CSV | `--flat` |
+   | шаги строкой, а не списком | `STEPS_AS_LIST = False` в `src/config.py` |
+
+5. **Проверить результат** структурным валидатором:
+   ```bash
+   python scripts/check_predictions.py --input data/check.csv --output out.csv
+   ```
 
 ## Данные
 

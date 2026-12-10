@@ -87,3 +87,33 @@ def test_foreign_server_on_port_not_used(monkeypatch):
     assert generate.serves_model("http://127.0.0.1:8080", "/x/Qwen3.5-0.8B-Q5_K_M.gguf") is False
     monkeypatch.setattr(generate, "_http", lambda *a, **k: (200, {"model_path": "/a/Qwen3.5-0.8B-Q5_K_M.gguf"}))
     assert generate.serves_model("http://127.0.0.1:8080", "/x/Qwen3.5-0.8B-Q5_K_M.gguf") is True
+
+
+def test_custom_columns_and_output_keys(fake, tmp_path, monkeypatch):
+    """Чужие заголовки (--col) и чужие имена ключей/колонок в выходе (--out-key, --out-id, --out-col)."""
+    monkeypatch.setattr(C, "COLUMN_OVERRIDES", {})
+    monkeypatch.setattr(C, "OUT_KEY_NAMES", {k: k for k in C.OUT_KEYS})
+    monkeypatch.setattr(C, "OUT_COL_ID", C.OUT_COL_ID)
+    monkeypatch.setattr(C, "OUT_COL_JSON", C.OUT_COL_JSON)
+    inp = tmp_path / "in.csv"
+    inp.write_text("Q1;Q2;Q3;Q4\nr1;Сколько будет 2 + 3?;6;5\n", encoding="utf-8")
+    out = tmp_path / "o.csv"
+    rc = predict.main(["-i", str(inp), "-o", str(out), "--col", "id=Q1", "--col", "task=Q2",
+                       "--col", "student_answer=Q3", "--col", "correct_answer=Q4",
+                       "--out-key", "steps=hints", "--out-id", "item", "--out-col", "answer"])
+    assert rc == 0
+    import csv
+    row = next(csv.DictReader(open(out, encoding="utf-8")))
+    assert row["item"] == "r1"
+    body = json.loads(row["answer"])
+    assert list(body) == ["diagnosis", "hints", "question"] and "5" not in row["answer"]
+
+
+def test_inspect_data_runs(tmp_path, capsys):
+    from scripts import inspect_data
+    p = tmp_path / "x.csv"
+    p.write_text("№;Условие;Ответ ученика;Правильный ответ;Предмет;Тіл\n1;Является ли 7 простым?;нет;да;алгебра;каз\n"
+                 "2;Найдите 2+2;5;;физ-ра;ru\n", encoding="utf-8")
+    assert inspect_data.main([str(p)]) == 0
+    out = capsys.readouterr().out
+    assert "→ task" in out and "Пустой эталон" in out and "yesno" in out and "физ-ра" in out

@@ -65,8 +65,13 @@ def serialize_fields(fields: dict) -> dict:
     return {C.OUT_DIAGNOSIS: fields["diag"], C.OUT_STEPS: steps, C.OUT_QUESTION: fields["question"]}
 
 
+def public(out: dict) -> dict:
+    """Три поля в порядке OUT_KEYS под именами файла сдачи (C.OUT_KEY_NAMES)."""
+    return {C.OUT_KEY_NAMES[k]: out[k] for k in C.OUT_KEYS}
+
+
 def to_json(out: dict) -> str:
-    return json.dumps({k: out[k] for k in C.OUT_KEYS}, ensure_ascii=False)
+    return json.dumps(public(out), ensure_ascii=False)
 
 
 @dataclass

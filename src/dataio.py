@@ -26,6 +26,11 @@ def map_columns(headers: list[str]) -> dict:
     """{исходный заголовок: канон}. Без обязательных колонок — InputFormatError со списком."""
     normed = {h: _norm(h) for h in headers}
     out, used = {}, set()
+    for canon, h in C.COLUMN_OVERRIDES.items():   # явное соответствие (--col / TUTOR_COLUMNS)
+        hit = next((x for x in headers if x == h or _norm(x) == _norm(h)), None)
+        if canon in C.INPUT_COLUMNS and hit is not None:
+            out[hit] = canon
+            used.add(hit)
     for exact in (True, False):
         for canon, syns in C.COLUMN_SYNONYMS.items():
             if canon in out.values():

@@ -22,7 +22,7 @@ from src import config as C  # noqa: E402
 from src.dataio import InputFormatError, read_records  # noqa: E402
 from src.generate import LlamaServer  # noqa: E402
 from src import admit as admit_mod  # noqa: E402
-from src.pipeline import predict_one, processing_order, to_json  # noqa: E402,F401
+from src.pipeline import predict_one, processing_order, public, to_json  # noqa: E402,F401
 
 
 def read_csv(path: str) -> list[dict]:
@@ -35,7 +35,7 @@ def write_outputs(path: str, rows: list[dict], outputs: list[dict], fmt: str) ->
     if fmt.startswith("jsonl"):
         with open(path, "w", encoding="utf-8", newline="\n") as f:
             for r, o in zip(rows, outputs):
-                body = {k: o[k] for k in C.OUT_KEYS}
+                body = public(o)
                 if fmt == "jsonl3":
                     rec = body
                 elif fmt == "jsonl-nested":
@@ -46,7 +46,7 @@ def write_outputs(path: str, rows: list[dict], outputs: list[dict], fmt: str) ->
         return
     cols = [C.OUT_COL_ID, C.OUT_COL_JSON]
     if C.OUTPUT_ALSO_FLAT_COLUMNS:
-        cols += C.OUT_KEYS
+        cols += [C.OUT_KEY_NAMES[k] for k in C.OUT_KEYS]
     with open(path, "w", encoding="utf-8", newline="") as f:
         w = csv.DictWriter(f, fieldnames=cols)
         w.writeheader()
@@ -55,7 +55,7 @@ def write_outputs(path: str, rows: list[dict], outputs: list[dict], fmt: str) ->
             if C.OUTPUT_ALSO_FLAT_COLUMNS:
                 for k in C.OUT_KEYS:
                     v = o[k]
-                    rec[k] = json.dumps(v, ensure_ascii=False) if isinstance(v, list) else v
+                    rec[C.OUT_KEY_NAMES[k]] = json.dumps(v, ensure_ascii=False) if isinstance(v, list) else v
             w.writerow(rec)
 
 
@@ -115,7 +115,26 @@ def main(argv: list[str] | None = None) -> int:
                     help="не продолжать с промежуточного файла <output>.partial.jsonl")
     ap.add_argument("--debug-traces", default=None,
                     help="путь для полных трасс (промпт, сырой вывод модели) — только для отладки")
+    ap.add_argument("--col", action="append", default=[], metavar="КАНОН=ЗАГОЛОВОК",
+                    help="явное соответствие колонки входа, напр. --col task=Условие (каноны: "
+                         + ", ".join(C.INPUT_COLUMNS) + ")")
+    ap.add_argument("--out-key", action="append", default=[], metavar="КЛЮЧ=ИМЯ",
+                    help="имя ключа в файле сдачи, напр. --out-key steps=hints")
+    ap.add_argument("--out-id", default=None, help="имя колонки/ключа id в файле сдачи")
+    ap.add_argument("--out-col", default=None, help="имя колонки с JSON (формат csv/jsonl-nested)")
+    ap.add_argument("--flat", action="store_true", help="csv: дублировать три поля отдельными колонками")
     args = ap.parse_args(argv)
+    for kv in args.col:
+        k, _, v = kv.partition("=")
+        C.COLUMN_OVERRIDES[k.strip()] = v.strip()
+    for kv in args.out_key:
+        k, _, v = kv.partition("=")
+        if k.strip() not in C.OUT_KEY_NAMES:
+            ap.error(f"--out-key: ключ {k!r} не из {C.OUT_KEYS}")
+        C.OUT_KEY_NAMES[k.strip()] = v.strip()
+    C.OUT_COL_ID = args.out_id or C.OUT_COL_ID
+    C.OUT_COL_JSON = args.out_col or C.OUT_COL_JSON
+    C.OUTPUT_ALSO_FLAT_COLUMNS = C.OUTPUT_ALSO_FLAT_COLUMNS or args.flat
     fmt = args.format or ("jsonl" if args.output.endswith(".jsonl") else C.OUTPUT_FORMAT)
 
     try:

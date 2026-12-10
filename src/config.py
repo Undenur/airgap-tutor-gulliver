@@ -89,6 +89,27 @@ OUT_COL_ID = COL_ID
 OUT_COL_JSON = "output"     # в CSV: колонка со строкой JSON
 OUTPUT_ALSO_FLAT_COLUMNS = False  # дублировать поля отдельными колонками в CSV
 
+
+def _kv(env: str) -> dict:
+    """«a=b;c=d» → {a: b, c: d}."""
+    out = {}
+    for part in os.environ.get(env, "").split(";"):
+        if "=" in part:
+            k, v = part.split("=", 1)
+            out[k.strip()] = v.strip()
+    return out
+
+
+# Явное соответствие колонок входа (важнее синонимов): TUTOR_COLUMNS="task=Условие;student_answer=Ответ"
+# или predict.py --col task=Условие --col student_answer=Ответ
+COLUMN_OVERRIDES = _kv("TUTOR_COLUMNS")
+# Имена ключей в файле сдачи (внутри пайплайна — всегда OUT_KEYS): TUTOR_OUT_KEYS="diagnosis=diag;steps=hints"
+# или predict.py --out-key diagnosis=diag. Имена колонок id/JSON: --out-id, --out-col.
+OUT_KEY_NAMES = {k: k for k in OUT_KEYS}
+OUT_KEY_NAMES.update({k: v for k, v in _kv("TUTOR_OUT_KEYS").items() if k in OUT_KEY_NAMES})
+OUT_COL_ID = os.environ.get("TUTOR_OUT_ID", OUT_COL_ID)
+OUT_COL_JSON = os.environ.get("TUTOR_OUT_COL", OUT_COL_JSON)
+
 # --------------------------------------------------------------------------
 # Модель
 # --------------------------------------------------------------------------
