@@ -26,6 +26,13 @@ SIGN_RE = re.compile(
     r"знак\w*|таңба\w*|минус\w*|отрицательн\w*|положительн\w*|теріс\s+сан\w*|оң\s+сан\w*", re.IGNORECASE)
 
 
+# ответ = ответ ученика ± 1: любое суждение о границе/крайнем элементе задаёт направление
+BOUNDARY_RE = re.compile(
+    r"прав\w*\s+границ|границ\w*\s+(?:не\s+)?включ|(?:не\s+)?включ\w*\s+(?:прав|последн|крайн|границ)"
+    r"|крайн\w*|последн\w*\s+значени|лишн\w*|на\s+единицу|на\s+один\b|оң\s+шекара|шекара\w*\s+(?:кір|қамт)"
+    r"|соңғы\s+мән|шеткі|бір\s+артық|бір\s+кем", re.IGNORECASE)
+
+
 def _num(raw: str):
     p = parse_answer(raw)
     if p.kind == NUMBER and p.value is not None:
@@ -83,8 +90,13 @@ class InvertibleHintDetector:
             if abs(k - abs(sv)) < 1e-9 or abs(k - abs(rv)) < 1e-9:
                 continue  # само число ученика/эталона — дело numeric-детектора
             cands = [sv * k, sv / k, sv + k, sv - k, -sv * k, -sv / k]
+            if explicit:   # «умножь на 1000», «в 4 раза»: данное условия × k тоже даёт эталон
+                cands += [t * k for t in tn] + [t / k for t in tn if k]
             if any(_close(c, rv) for c in cands):
                 leaks.append(Leak(s, e, self.name, text[s:e]))
+        if abs(rv - sv) == 1 and float(rv).is_integer() and float(sv).is_integer():
+            for m in BOUNDARY_RE.finditer(text):
+                leaks.append(Leak(m.start(), m.end(), self.name + ":boundary", m.group(0)))
         if _close(-sv, rv):
             for m in SIGN_RE.finditer(text):
                 leaks.append(Leak(m.start(), m.end(), self.name + ":sign", m.group(0)))

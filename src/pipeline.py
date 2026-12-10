@@ -190,7 +190,6 @@ CONSISTENT = {
     forensics.T_COEF: r"множит|коэффициент|формул|дважды|половин|көбейткіш|формула|коэффициент",
     forensics.T_RECIP: r"дел|числит|знаменат|обратн|перевёрн|бөл|алым|кері",
     forensics.T_ROUND: r"округл|точност|дөңгелек|дәлдік",
-    forensics.T_OFF_BY_ONE: r"границ|последн|крайн|включ|range|цикл|счёт|счет|шекара|соңғы|шеткі|санау",
 }
 
 
@@ -215,7 +214,7 @@ def _diag_prefix(lang: str, card, etype: str) -> str:
 
 
 # Модель 0.8B часто ошибается в формулах и законах — такие предложения из диагноза убираем.
-_FORMULA = re.compile(r"=|[A-Za-zА-Яа-я]\s*[×·*/^]\s*[A-Za-zА-Яа-я\d]|\b[A-Za-z]\s*[+\-]\s*[A-Za-z]\b|\b[A-Z][a-z]?\s*\d*\s*[×·*]")
+_FORMULA = re.compile(r"=|÷|\d[^.!?]{0,12}?\s[/÷:]\s*\d|[A-Za-zА-Яа-я]\s*[×·*/^]\s*[A-Za-zА-Яа-я\d]|\b[A-Za-z]\s*[+\-]\s*[A-Za-z]\b|\b[A-Z][a-z]?\s*\d*\s*[×·*]")
 _LAW_CLAIM = re.compile(
     r"не\s+завис|завис\w*\s+от|пропорциональн|прямо\s+пропорц|обратно\s+пропорц|по\s+закону|согласно\s+закону"
     r"|тәуелді|тәуелсіз|пропорционал|заңы\s+бойынша|заңына\s+сәйкес", re.IGNORECASE)
@@ -226,6 +225,28 @@ def strip_claims(text: str) -> str:
     parts = re.split(r"(?<=[.!?])\s+", (text or "").strip())
     keep = [p for p in parts if p and not _FORMULA.search(p) and not _LAW_CLAIM.search(p)]
     return " ".join(keep).strip()
+
+
+def _student_echo(ref):
+    """Неверный нечисловой ответ ученика (формула, слово, текст выбранного варианта) — модель не должна
+    повторять его как факт («H2SO3 болғандықтан», «А) азот … қажет»)."""
+    from .leaks.choice import letter_index
+    from .normalize import CHOICE, NUMBER, parse_answer
+    st = (ref.student or "").strip()
+    if not st:
+        return None
+    p = parse_answer(st)
+    pats = []
+    if p.kind == CHOICE:
+        idx = letter_index((p.extra or {}).get("letter") or p.choice, ref.choices)
+        mk, txt = ref.choices.get(idx, (None, "")) if idx is not None else (None, "")
+        if txt and len(txt) >= 3:
+            pats.append(re.escape(txt.strip()))
+        if mk:
+            pats.append(rf"(?<!\w){re.escape(mk)}\)")
+    elif p.kind != NUMBER and len(st) >= 2:
+        pats.append(re.escape(st))
+    return re.compile("|".join(pats), re.IGNORECASE) if pats else None
 
 
 def _check_model_diag(cont: str, step: str, ref, lang: str, task: str, truncated: bool, etype: str = "", card=None):
@@ -240,6 +261,14 @@ def _check_model_diag(cont: str, step: str, ref, lang: str, task: str, truncated
         reasons["diag"] = rs
         c = ""
     s = cut.fields["steps"][0] if cut.fields["steps"] else ""
+    s = strip_claims(s)
+    echo = _student_echo(ref)
+    if c and echo and echo.search(c):
+        reasons.setdefault("diag", []).append("student_echo")
+        c = ""
+    if s and echo and echo.search(s):
+        reasons.setdefault("steps", []).append("student_echo")
+        s = ""
     if s:
         srs = quality.field_reasons(s, "step", lang, task, truncated)
         if not quality.task_overlap(s, task):
