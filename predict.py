@@ -19,18 +19,14 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from src import config as C  # noqa: E402
+from src.dataio import InputFormatError, read_records  # noqa: E402
 from src.generate import LlamaServer  # noqa: E402
 from src.pipeline import predict_one, processing_order, to_json  # noqa: E402
 
 
 def read_csv(path: str) -> list[dict]:
-    csv.field_size_limit(10 ** 8)
-    with open(path, encoding=C.CSV_ENCODING, newline="") as f:
-        rows = list(csv.DictReader(f, delimiter=C.CSV_DELIMITER))
-    for i, r in enumerate(rows):
-        if not str(r.get(C.COL_ID) or "").strip():
-            r[C.COL_ID] = str(i)
-    return rows
+    """CSV/JSON/JSONL с автоопределением формата, кодировки, разделителя и колонок (src/dataio.py)."""
+    return read_records(path)
 
 
 def write_outputs(path: str, rows: list[dict], outputs: list[dict], fmt: str) -> None:
@@ -68,7 +64,11 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     fmt = args.format or ("jsonl" if args.output.endswith(".jsonl") else C.OUTPUT_FORMAT)
 
-    rows = read_csv(args.input)
+    try:
+        rows = read_csv(args.input)
+    except InputFormatError as e:
+        print(f"[error] {e}", file=sys.stderr)
+        return 2
     t0 = time.perf_counter()
     outputs: list[dict] = [{} for _ in rows]
     with LlamaServer(model=args.model, port=args.port, log_path=args.server_log) as srv:
@@ -77,8 +77,8 @@ def main(argv: list[str] | None = None) -> int:
         from src import generate
         url = srv.url
 
-        def gen(msgs, lang):
-            return generate.chat(msgs, url=url, lang=lang)
+        def gen(msgs, lang, **kw):   # kw: seed, temperature, max_tokens, t_max_predict_ms (бюджет)
+            return generate.chat(msgs, url=url, lang=lang, **kw)
 
         for i, j in enumerate(processing_order(rows), 1):
             outputs[j] = predict_one(rows[j], gen)

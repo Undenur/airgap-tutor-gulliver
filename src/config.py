@@ -21,6 +21,23 @@ COL_SUBJECT = "subject"
 COL_LANG = "language"
 
 INPUT_COLUMNS = [COL_ID, COL_TASK, COL_STUDENT, COL_CORRECT, COL_SUBJECT, COL_LANG]
+REQUIRED_COLUMNS = [COL_TASK, COL_STUDENT, COL_CORRECT]
+# Синонимы заголовков входного файла (сравнение без регистра, «_»/«-»/«.» = пробел).
+# Порядок важен: сначала ищется точное совпадение по всем колонкам, потом вхождение.
+COLUMN_SYNONYMS = {
+    COL_ID: ["id", "№", "номер", "nomer", "record id", "item id", "row id", "идентификатор", "нөмір", "uid", "qid"],
+    COL_STUDENT: ["student answer", "student_answer", "student response", "pupil answer", "user answer",
+                  "ответ ученика", "ответ студента", "ответ учащегося", "оқушы жауабы", "оқушының жауабы",
+                  "student", "ученик", "оқушы"],
+    COL_CORRECT: ["correct answer", "correct_answer", "right answer", "reference answer", "reference", "gold",
+                  "expected answer", "true answer", "answer", "верный ответ", "правильный ответ", "эталон",
+                  "ответ", "дұрыс жауап", "дұрыс жауабы", "жауап"],
+    COL_TASK: ["task", "problem", "question", "task text", "problem text", "statement", "prompt", "condition",
+               "задача", "условие", "условие задачи", "текст задачи", "вопрос", "задание", "есеп", "есептің шарты",
+               "шарты", "тапсырма", "сұрақ"],
+    COL_SUBJECT: ["subject", "discipline", "topic", "предмет", "дисциплина", "пән", "сабақ"],
+    COL_LANG: ["language", "lang", "locale", "язык", "тіл", "language code"],
+}
 CSV_ENCODING = "utf-8-sig"  # переварит и BOM, и обычный utf-8
 CSV_DELIMITER = ","
 

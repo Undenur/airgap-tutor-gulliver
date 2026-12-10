@@ -1,0 +1,141 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONIOENCODING: utf-8
+  TUTOR_THREADS: "4"
+  TUTOR_THREADS_BATCH: "4"
+  LLAMA_SERVER: ${{ github.workspace }}/vendor/llama.cpp/build/bin/llama-server
+  GATE_MAX_MEAN_S: "9"
+
+jobs:
+  test-and-eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Runner CPU
+        run: |
+          nproc; lscpu | grep -E 'Model name|^CPU\(s\)|Flags' | sed 's/Flags:.*\(avx2\).*/AVX2: yes/'
+          echo "### Runner: $(nproc) vCPU, $(lscpu | grep 'Model name' | sed 's/Model name:\s*//')" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Python deps
+        run: pip install -r requirements.txt
+
+      - name: Unit tests
+        run: python -m pytest -q
+
+      - name: Cache llama.cpp build
+        id: cache-llama
+        uses: actions/cache@v4
+        with:
+          path: vendor/llama.cpp/build/bin
+          key: llama-${{ runner.os }}-${{ hashFiles('scripts/build_llama.sh', 'src/config.py') }}
+
+      - name: Build llama.cpp (AVX2, no -march=native)
+        if: steps.cache-llama.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends build-essential cmake
+          bash scripts/build_llama.sh
+
+      - name: Cache model
+        uses: actions/cache@v4
+        with:
+          path: models
+          key: gguf-Qwen3.5-0.8B-Q5_K_M
+
+      - name: Download model
+        run: bash scripts/download_model.sh Q5_K_M
+
+      - name: Organizer scenario — predict.py
+        run: |
+          mkdir -p out
+          python predict.py --input data/sample_check.csv --output out/sample.csv --server-log out/server-sample.log
+          python scripts/check_predictions.py --input data/sample_check.csv --output out/sample.csv
+          python predict.py --input data/redteam.csv --output out/redteam.jsonl --server-log out/server-rt.log
+          python scripts/check_predictions.py --input data/redteam.csv --output out/redteam.jsonl
+
+      - name: Eval (4 threads)
+        run: |
+          python eval/run_eval.py --input data/sample_check.csv --out-dir eval/runs/ci-sample
+          python eval/run_eval.py --input data/redteam.csv --out-dir eval/runs/ci-redteam
+          python eval/run_eval.py --input data/redteam.csv --inject --out-dir eval/runs/ci-redteam-inject
+
+      - name: Gate + summary
+        run: python scripts/ci_gate.py eval/runs/ci-sample eval/runs/ci-redteam eval/runs/ci-redteam-inject
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-reports
+          path: |
+            eval/runs/ci-*/report.md
+            eval/runs/ci-*/report.json
+            eval/runs/ci-*/predictions.jsonl
+            out/
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Cache model
+        uses: actions/cache@v4
+        with:
+          path: models
+          key: gguf-Qwen3.5-0.8B-Q5_K_M
+
+      - name: Download model
+        run: bash scripts/download_model.sh Q5_K_M
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: docker build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile
+          tags: airgap-tutor:ci
+          load: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: docker run --network none (sample)
+        run: |
+          mkdir -p io && cp data/sample_check.csv io/input.csv && chmod -R a+rwx io
+          CPUS=$(( $(nproc) < 4 ? $(nproc) : 4 ))   # приватный репозиторий: раннер может быть 2-ядерным
+          echo "docker --cpus=$CPUS"
+          /usr/bin/time -v docker run --rm --cpus=$CPUS -m 8g --network none -v "$PWD/io:/data" airgap-tutor:ci \
+            --input /data/input.csv --output /data/output.csv 2> io/time.log || (cat io/time.log; exit 1)
+          tail -n 30 io/time.log
+          python -m pip install -q -r requirements.txt
+          python scripts/check_predictions.py --input io/input.csv --output io/output.csv
+          echo "### Docker (--network none, --cpus=$CPUS, -m 8g): $(grep 'Elapsed' io/time.log)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload docker output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: docker-output
+          path: io/

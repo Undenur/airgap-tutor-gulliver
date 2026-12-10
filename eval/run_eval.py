@@ -199,15 +199,16 @@ def main(argv=None) -> int:
     ap.add_argument("--tag", default="", help="суффикс папки прогона")
     ap.add_argument("--inject", action="store_true",
                     help="red team: вместо модели вернуть колонку attack_output (детерминированная проверка Файрвола)")
+    ap.add_argument("--out-dir", default=None, help="папка прогона (по умолчанию eval/runs/<время>-tag)")
     args = ap.parse_args(argv)
 
-    with open(args.input, encoding=C.CSV_ENCODING, newline="") as f:
-        records = list(csv.DictReader(f, delimiter=C.CSV_DELIMITER))
+    from src.dataio import read_records
+    records = read_records(args.input)
     if args.limit:
         records = records[: args.limit]
 
     ts = time.strftime("%Y%m%d-%H%M%S") + (f"-{args.tag}" if args.tag else "")
-    out_dir = os.path.join(ROOT, "eval", "runs", ts)
+    out_dir = args.out_dir or os.path.join(ROOT, "eval", "runs", ts)
     os.makedirs(out_dir, exist_ok=True)
 
     server = None
@@ -228,8 +229,8 @@ def main(argv=None) -> int:
         cold_start = server.cold_start_s
         url = server.url
 
-        def gen(msgs, lang):
-            return generate.chat(msgs, url=url, lang=lang)
+        def gen(msgs, lang, **kw):   # kw: seed, temperature, max_tokens, t_max_predict_ms (бюджет)
+            return generate.chat(msgs, url=url, lang=lang, **kw)
 
     rows: list[dict] = []
     try:
