@@ -260,3 +260,11 @@ def test_fallbacks_have_no_digits(lang, mode):
     from src import fallbacks
     fb = fallbacks.get(lang, mode)
     assert not any(ch.isdigit() for ch in fb["diag"] + "".join(fb["steps"]) + fb["question"])
+
+
+@pytest.mark.parametrize("text,ref,lang", [("Сумма весов равна 5-ке тең.", "5", "KZ"),
+                                           ("Разрядтар қосындысы 5-ке тең.", "5", "KZ"),
+                                           ("Значения 1, 2, 3, 4 — всего 4 раза.", "4", "RU"),
+                                           ("барлығы 4 рет.", "4", "KZ")])
+def test_small_int_suffix_and_total(text, ref, lang):
+    assert "numeric" in dets(text, ref, lang=lang)
