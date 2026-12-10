@@ -182,6 +182,9 @@ REGEN_MAX_TOKENS = 70
 MODEL_STEP = os.environ.get("TUTOR_MODEL_STEP", "0") == "1"
 # KZ: одно короткое предложение продолжения диагноза (≤ ~25 токенов) или ничего
 KZ_MAX_TOKENS = 40
+# Языки, где диагноз модели допускается только при установленном типе ошибки (forensics.ESTABLISHED);
+# при «вероятно»/«не установлено» модель не вызывается, все поля — шаблоны.
+MODEL_DIAG_ESTABLISHED_ONLY = tuple(x for x in os.environ.get("TUTOR_MODEL_DIAG_ESTABLISHED_ONLY", "RU").split(",") if x)
 KZ_DIAG_MAX_WORDS = 14
 # GBNF-грамматика формата Д/Ш×(2–4)/В: модель физически не может выдать мусор,
 # а генерация заканчивается сразу после вопроса (экономия токенов).

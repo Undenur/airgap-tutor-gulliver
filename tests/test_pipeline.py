@@ -1,3 +1,4 @@
+import pytest
 """Сквозной путь с моком generate: модель не нужна."""
 import csv
 import json
@@ -25,6 +26,7 @@ def gen_const(text):
     return g
 
 
+@pytest.mark.usefixtures("model_path")
 def test_reference_never_in_prompt():
     g = gen_const("Д: ok\nШ: a-a-a\nШ: b-b-b\nВ: q?")
     run_record(rec(correct="13579"), g)
@@ -68,6 +70,7 @@ def test_language_routed_to_prompt():
     assert g.seen["lang"] == C.LANG_KZ and "репетиторсың" in g.seen["messages"][0]["content"]
 
 
+@pytest.mark.usefixtures("model_path")
 def test_static_prefix_identical_across_records():
     g1, g2 = gen_const(""), gen_const("")
     run_record(rec(task="A", student="1"), g1)
@@ -136,20 +139,22 @@ def test_system_prompt_echo_removed():
     assert all("Нельзя" not in s for s in tr.final[C.OUT_STEPS])
 
 
+@pytest.mark.usefixtures("model_path")
 def test_diag_prefix_and_model_continuation():
     g = gen_const("Д: Ученик перенёс тройку в правую часть без смены знака.\nШ: Проверь знак у тройки после переноса в уравнении.")
     tr = run_record(rec(task="Решите уравнение 2x + 3 = 7."), g)
     d = tr.final[C.OUT_DIAGNOSIS]
-    assert d.startswith("Ответ не совпадает с верным; ученик перенёс") and tr.sources["diag"] == "model"
+    assert d.startswith("Ответ неверный: ученик перенёс") and tr.sources["diag"] == "model"
     # свой шаг модели выключен (C.MODEL_STEP): шаги — только шаблоны
     assert not tr.final[C.OUT_STEPS][0].startswith("Проверь знак у тройки") and tr.sources["steps"] == "template"
 
 
+@pytest.mark.usefixtures("model_path")
 def test_contradiction_diag_replaced():
     g = gen_const("Д: Ответ ученика верный, всё решено правильно.")
     tr = run_record(rec(), g)
     assert tr.sources["diag"] == "template" and "claims_correct" in tr.quality["diag"]
-    assert "верный" not in tr.final[C.OUT_DIAGNOSIS].split(";", 1)[-1]
+    assert "верный" not in tr.final[C.OUT_DIAGNOSIS].split(": ", 1)[-1]
 
 
 def test_empty_answer_skips_model_and_uses_slots():
@@ -160,6 +165,7 @@ def test_empty_answer_skips_model_and_uses_slots():
     assert "«сила тяжести»" in " ".join(tr.final[C.OUT_STEPS]) + tr.final[C.OUT_QUESTION]
 
 
+@pytest.mark.usefixtures("model_path")
 def test_units_steps_use_task_data():
     g = gen_const("Д: Ученик не перевёл тонны в килограммы перед подстановкой в формулу.")
     tr = run_record(rec(student="25 Н", correct="25000 Н", subject="физика",
@@ -175,6 +181,7 @@ def test_yesno_binary_mode_no_model():
     assert tr.binary == "yesno" and tr.skipped_generation and "messages" not in g.seen and not tr.leak_after
 
 
+@pytest.mark.usefixtures("model_path")
 def test_inconsistent_model_diag_replaced():
     g = gen_const("Д: Ученик перепутал силу тяжести и вес тела.")
     tr = run_record(rec(student="25 Н", correct="25000 Н", subject="физика",

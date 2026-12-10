@@ -142,9 +142,9 @@ def _absorb(tr: Trace, res) -> str:
 # Диагноз: детерминированное начало + продолжение от модели
 # --------------------------------------------------------------------------
 PREFIX = {
-    C.LANG_RU: {"wrong": "Ответ неверный: ", "unknown": "Ответ не совпадает с верным; ",
+    C.LANG_RU: {"wrong": "Ответ неверный: ", "unknown": "Ответ неверный: ",
                 "neutral": "Разберём рассуждение: "},
-    C.LANG_KZ: {"wrong": "Жауап қате: ", "unknown": "Жауап дұрыс жауаппен сәйкес келмейді; ",
+    C.LANG_KZ: {"wrong": "Жауап қате: ", "unknown": "Жауап қате: ",
                 "neutral": "Пайымдауды талдайық: "},
 }
 _THINK = re.compile(r"<think>.*?(</think>|$)", re.S)
@@ -389,9 +389,14 @@ def run_record(record: dict, gen: GenerateFn | None = None) -> Trace:
 
     model_cont, model_step = "", ""
     full_template_diag = card.student_correct or etype in (forensics.T_EMPTY, "binary")
+    # Тип ошибки не установлен («вероятно» / «не установлено»): продолжение модели не проверить, а 0.8B
+    # в таких записях чаще всего пишет ложное («не указал единицу», «закон сохранения импульса»).
+    # Свой шаг модели выключен (C.MODEL_STEP), так что модель здесь не нужна вовсе — все поля из шаблонов.
+    template_only = (not full_template_diag and lang in C.MODEL_DIAG_ESTABLISHED_ONLY
+                     and card.confidence != forensics.ESTABLISHED)
     tr.binary = bkind
     try:
-        if full_template_diag:
+        if full_template_diag or template_only:
             # «верно» и «пусто» — целостный детерминированный режим, модель не вызываем
             tr.skipped_generation = True
         else:
@@ -441,7 +446,8 @@ def run_record(record: dict, gen: GenerateFn | None = None) -> Trace:
         else:
             cont = tpl("diag")
             tr.sources["diag"] = "template"
-            tr.replaced.setdefault("diag", "template")
+            if not template_only:
+                tr.replaced.setdefault("diag", "template")
         diag = _join_diag(prefix, cont)
     # --- шаги: свой шаг модели (если прошёл проверки) + шаблон по типу ошибки со слотами
     steps_t = tpl("steps")

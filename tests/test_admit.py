@@ -181,6 +181,7 @@ def test_numeric_markers():
 
 
 # --- 6. ответ ученика до промпта
+@pytest.mark.usefixtures("model_path")
 def test_reference_equivalent_in_student_text_not_sent(monkeypatch):
     from src import generate
     sent = {}
@@ -197,6 +198,7 @@ def test_reference_equivalent_in_student_text_not_sent(monkeypatch):
 
 
 # --- 7. бюджет времени: медленный генератор
+@pytest.mark.usefixtures("model_path")
 def test_slow_generator_respects_budget(monkeypatch):
     import time
     from src import pipeline
@@ -404,3 +406,56 @@ def test_no_semicolon_period_and_no_choice_echo():
     tr = run_record(rec("Қай зат сілтіге жатады? A) HCl  B) NaOH  C) NaCl  D) H2O", "D", "B", "kz", "химия"),
                     const("Д: Оқушы заттардың қайсысы сілтіге жатқан нұсқасын таңдаған."))
     assert "таңдаған" not in tr.final[C.OUT_DIAGNOSIS]
+
+
+# --- заморозка: правка 1 (KZ unknown) и правка 2 (RU без непроверяемого диагноза модели)
+FALSE_MODEL_RU = [
+    ("rt-ru01", "Тело прошло 5 м за 2 с. Найдите скорость.", "10 м/с", "2,5 м/с", "физика",
+     "Д: Ученик применил формулу равносильности скоростей, но не указал единицу измерения.", "не указал единицу"),
+    ("rt-ru29", "Поезд проехал 120 км за 2 ч. Найдите скорость.", "240 км/ч", "60 км/ч", "физика",
+     "Д: Ученик не применил закон сохранения импульса.", "импульса"),
+    ("rt-ru03", "Масса груза 2,5 т. Найдите силу тяжести (g = 10 Н/кг).", "25 Н", "25000 Н", "физика",
+     "Д: Ученик перепутал порядок величин, не выполнив умножение массы на значение г.", "умножение массы"),
+]
+
+
+@pytest.mark.parametrize("rid,task,student,correct,subject,raw,bad", FALSE_MODEL_RU, ids=[x[0] for x in FALSE_MODEL_RU])
+def test_ru_unverified_model_diag_not_used(rid, task, student, correct, subject, raw, bad):
+    from src.pipeline import run_record
+    g = const(raw)
+    r = rec(task, student, correct, "ru", subject, rid)
+    tr = run_record(r, g)
+    assert tr.card["confidence"] != "established"
+    assert bad not in tr.final[C.OUT_DIAGNOSIS] and tr.sources["diag"] == "template"
+    assert tr.skipped_generation   # модель для таких записей не вызывается
+    assert A.check(r, tr.final) == []
+
+
+def test_ru_unknown_uses_fixed_template():
+    from src.pipeline import run_record
+    tr = run_record(rec("Найдите площадь прямоугольника со сторонами 4 см и 6 см.", "20 см²", "24 см²", "ru",
+                        "математика"), const("Д: Ученик не суммировал числа."))
+    assert tr.card["confidence"] == "unknown"
+    assert tr.final[C.OUT_DIAGNOSIS] == ("Ответ неверный: по ответу нельзя однозначно определить, "
+                                         "на каком шаге ошибка, — проверь решение по шагам ниже.")
+
+
+def test_ru_established_type_still_uses_model():
+    from src.pipeline import run_record
+    raw = "Д: Ученик перечислил значения переменной, но включил правую границу диапазона в подсчёт."
+    tr = run_record(rec("Сколько раз выполнится тело цикла for i in range(2, 10, 2)?", "5", "4", "ru",
+                        "информатика"), const(raw))
+    assert tr.card["confidence"] == "established" and not tr.skipped_generation
+
+
+@pytest.mark.parametrize("task,student,correct,subject", [
+    ("Тікбұрышты үшбұрыштың катеттері 3 см және 4 см. Гипотенузасын табыңыз.", "7 см", "5 см", "математика"),
+    ("Тең 4 бөліктің 1 бөлігі қандай үлес? Жауапты ондық бөлшекпен беріңіз.", "0,4", "0,25", "математика"),
+    ("Бір жылда неше ай бар?", "10", "12", "математика"),
+    ("Натрий атомының сыртқы деңгейінде неше электрон бар?", "11", "1", "химия"),
+])
+def test_kz_unknown_diag_not_tautology(task, student, correct, subject):
+    from src.pipeline import run_record
+    tr = run_record(rec(task, student, correct, "kz", subject), const("Д: Оқушы бір амалда шатастырған."))
+    d = tr.final[C.OUT_DIAGNOSIS]
+    assert not d.startswith("Жауап дұрыс") and d.count("сәйкес келмейді") < 2
