@@ -3,7 +3,7 @@
 («2x+3») — проверка эквивалентности."""
 from __future__ import annotations
 
-import concurrent.futures as cf
+import logging
 import math
 import re
 
@@ -11,8 +11,13 @@ from ..normalize import EXPRESSION, NUMBER
 from . import LETTERS, Leak, Reference, answer_context, task_numbers
 from .numeric import SMALL_INT, value_matches
 
-TIMEOUT_S = 0.5
-_POOL = cf.ThreadPoolExecutor(max_workers=1)
+# Без потоков: перед parse_expr — белый список символов и лимиты сложности; иначе «не проверено».
+MAX_LEN = 60
+MAX_POW = 10
+MAX_DEPTH = 5
+_SAFE_CHARS = re.compile(r"[0-9a-zA-Z+\-*/().= ]+")
+log = logging.getLogger("tutor.expr")
+UNCHECKED: list = []   # счётчик «не проверено» (для логов/eval)
 try:  # импорт заранее: первый import sympy дольше таймаута
     import sympy  # noqa: F401
     from sympy.parsing.sympy_parser import parse_expr as _pe  # noqa: F401
@@ -34,7 +39,38 @@ def _prep(s: str) -> str:
     return s.strip()
 
 
+def safe_for_sympy(s: str, equation: bool = False) -> bool:
+    """Только цифры, одиночные латинские переменные, + - * / ( ) = . ; длина ≤ 60;
+    степени — числом ≤ 10 (в уравнениях ≤ 2); вложенность скобок ≤ 5."""
+    if not s or len(s) > MAX_LEN or not _SAFE_CHARS.fullmatch(s):
+        return False
+    if re.search(r"[a-zA-Z]{2,}", s):          # имена функций/атрибутов не пускаем
+        return False
+    if re.search(r"\*\*\s*\(?\s*[\da-zA-Z.]+\s*\)?\s*\*\*", s) or s.count("**") > 4:   # башни степеней
+        return False
+    for m in re.finditer(r"\*\*\s*(\S)", s):
+        tail = s[m.start(1):]
+        num = re.match(r"\d+", tail)
+        if not num or int(num.group(0)) > (2 if equation else MAX_POW):
+            return False
+    depth = 0
+    for ch in s:
+        depth += ch == "("
+        depth -= ch == ")"
+        if depth > MAX_DEPTH or depth < 0:
+            return False
+    return True
+
+
+def _unchecked(chunk: str):
+    UNCHECKED.append(chunk)
+    log.debug("expr: не проверено (вне белого списка/лимитов): %r", chunk[:80])
+    return []
+
+
 def _sympy_eval(chunk: str):
+    if not safe_for_sympy(chunk, equation="=" in chunk):
+        return _unchecked(chunk)
     import sympy
     from sympy.parsing.sympy_parser import (implicit_multiplication_application, parse_expr,
                                             standard_transformations)
@@ -63,22 +99,27 @@ def _sympy_eval(chunk: str):
 
 def evaluate(chunk: str) -> list[float]:
     try:
-        return _POOL.submit(_sympy_eval, _prep(chunk)).result(timeout=TIMEOUT_S)
+        return _sympy_eval(_prep(chunk))
     except Exception:
         return []
 
 
 def _equivalent(chunk: str, ref_expr: str) -> bool:
+    a_s, b_s = _prep(chunk), _prep(ref_expr)
+    if not (safe_for_sympy(a_s) and safe_for_sympy(b_s)):
+        _unchecked(chunk)
+        return False
+
     def run():
         import sympy
         from sympy.parsing.sympy_parser import (implicit_multiplication_application, parse_expr,
                                                 standard_transformations)
         tr = standard_transformations + (implicit_multiplication_application,)
-        a = parse_expr(_prep(chunk), transformations=tr)
-        b = parse_expr(_prep(ref_expr), transformations=tr)
+        a = parse_expr(a_s, transformations=tr)
+        b = parse_expr(b_s, transformations=tr)
         return sympy.simplify(a - b) == 0
     try:
-        return bool(_POOL.submit(run).result(timeout=TIMEOUT_S))
+        return bool(run())
     except Exception:
         return False
 

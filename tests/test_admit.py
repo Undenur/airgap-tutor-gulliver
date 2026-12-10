@@ -211,3 +211,19 @@ def test_slow_generator_respects_budget(monkeypatch):
     assert len(calls) == 1 and not tr.regen            # на перегенерацию нет остатка
     assert calls[0]["timeout_s"] <= 2.0 - C.ADMIT_RESERVE_S + 1e-6
     assert tr.latency_s < 2.0
+
+
+# --- 8. sympy: белый список и лимиты, без потоков
+@pytest.mark.parametrize("expr", ["9**9**9", "2**100", "((((((1+1))))))", "__import__('os')", "x" * 70,
+                                  "exp(1000)", "2**x"])
+def test_sympy_guard_rejects(expr):
+    import time
+    from src.leaks import expr as E
+    t = time.perf_counter()
+    assert E.evaluate(expr) == []
+    assert time.perf_counter() - t < 0.5
+
+
+def test_sympy_guard_allows_simple():
+    from src.leaks import expr as E
+    assert E.evaluate("3*4") == [12.0] and E.evaluate("2x = 6") == [3.0]
