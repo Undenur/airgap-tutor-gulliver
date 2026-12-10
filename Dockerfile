@@ -15,6 +15,7 @@ RUN pip3 install --no-cache-dir --break-system-packages -r requirements.txt
 COPY src/ src/
 COPY app/ app/
 COPY prompts/ prompts/
+COPY data/train.csv data/train.csv
 COPY models/ models/
 COPY docker/entrypoint.sh /entrypoint.sh
 # байткод заранее: при официальном запуске файловая система только для чтения

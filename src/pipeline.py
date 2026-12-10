@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from . import config as C
-from . import admit as admit_mod, binary, extract, fallbacks, firewall, forensics, generate, prompt, quality, templates
+from . import admit as admit_mod, binary, extract, fallbacks, firewall, forensics, generate, prompt, quality, rag, templates
 from .normalize import YESNO
 from .parse import ParseResult, parse_output
 
@@ -111,6 +111,7 @@ class Trace:
     cache_n: int | None = None
     term: str | None = None
     binary: str | None = None
+    rag: str | None = None          # тема похожей задачи train.csv, если поля взяты из эталонов
     noref: bool = False
     admit: list = field(default_factory=list)
     safe_answer: bool = False
@@ -387,6 +388,16 @@ def run_record(record: dict, gen: GenerateFn | None = None) -> Trace:
         tr.slotted[f] = info.get("slotted", False)
         return v
 
+    # похожая задача в train.csv: диагноз/шаги/вопрос из эталонов репетитора этой темы (src/rag.py);
+    # модель тогда не нужна. Верный ответ в поиск не передаётся.
+    hit = None
+    if not bkind and etype != forensics.T_EMPTY:
+        try:
+            hit = rag.lookup(task, lang, subject, card.student_correct)
+        except Exception as e:  # noqa: BLE001
+            tr.error = f"rag: {type(e).__name__}: {e}"
+    tr.rag = hit.topic if hit else None
+
     model_cont, model_step = "", ""
     full_template_diag = card.student_correct or etype in (forensics.T_EMPTY, "binary")
     # Тип ошибки не установлен («вероятно» / «не установлено»): продолжение модели не проверить, а 0.8B
@@ -396,7 +407,7 @@ def run_record(record: dict, gen: GenerateFn | None = None) -> Trace:
                      and card.confidence != forensics.ESTABLISHED)
     tr.binary = bkind
     try:
-        if full_template_diag or template_only:
+        if full_template_diag or template_only or hit:
             # «верно» и «пусто» — целостный детерминированный режим, модель не вызываем
             tr.skipped_generation = True
         else:
@@ -435,7 +446,10 @@ def run_record(record: dict, gen: GenerateFn | None = None) -> Trace:
         model_cont, model_step = "", ""
 
     # --- диагноз
-    if full_template_diag:
+    if hit and hit.diag:
+        diag = hit.diag
+        tr.sources["diag"] = "rag"
+    elif full_template_diag:
         diag = tpl("diag")
         tr.sources["diag"] = "template"
     else:
@@ -459,9 +473,15 @@ def run_record(record: dict, gen: GenerateFn | None = None) -> Trace:
             steps.append(s)
     steps = steps[:3]
     tr.sources["steps"] = "model+template" if model_step else "template"
+    if hit and len(hit.steps) >= 2:
+        steps = [_ensure_period(x) for x in hit.steps[:4]]
+        tr.sources["steps"] = "rag"
     # --- вопрос
     question = tpl("question")
     tr.sources["question"] = "template"
+    if hit and hit.question:
+        question = hit.question
+        tr.sources["question"] = "rag"
     fields = {"diag": diag, "steps": steps, "question": question}
     tr.full_fallback = not tr.skipped_generation and tr.sources["diag"] == "template" and not model_step
 

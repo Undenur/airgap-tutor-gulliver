@@ -15,5 +15,6 @@ data/*.json
 !data/sample_check.csv
 !data/redteam.csv
 !data/check.csv
+!data/train.csv
 eval/runs
 *.partial.jsonl
