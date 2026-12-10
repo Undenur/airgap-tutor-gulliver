@@ -101,12 +101,16 @@ SERVER_BATCH = 512
 SERVER_EXTRA_ARGS: list[str] = [
     "--no-webui",
     "--jinja",                # нужен для chat_template_kwargs (enable_thinking)
-    "--cache-reuse", "256",   # переиспользование кэша префикса (проверяем в bench)
+    # --cache-reuse не ставим: для гибридной модели сервер его отключает. Префикс
+    # (system) переиспользуется и без него — через чекпойнты контекста (см. bench).
     "--reasoning", "off",     # подстраховка к chat_template_kwargs enable_thinking=false
 ]
 # Сборка llama.cpp, под которую проверены флаги (docker/Dockerfile, WSL2-инструкции).
 LLAMA_CPP_TAG = "b13132"
 SERVER_STARTUP_TIMEOUT_S = 180
+# Обрабатывать записи, сгруппировав по языку: смена языка = смена system-префикса
+# = промах кэша. Порядок строк в выходном файле сохраняется исходный.
+GROUP_BY_LANG = True
 SERVER_HEALTH_INTERVAL_S = 0.25
 
 # --------------------------------------------------------------------------

@@ -41,6 +41,14 @@ def map_subject(raw: object) -> str:
     return map_value(raw, C.SUBJECT_ALIASES, C.DEFAULT_SUBJECT)
 
 
+def processing_order(records: list[dict]) -> list[int]:
+    """Индексы записей в порядке обработки (группировка по языку ради кэша префикса)."""
+    idx = list(range(len(records)))
+    if C.GROUP_BY_LANG:
+        idx.sort(key=lambda i: map_lang(records[i].get(C.COL_LANG)))
+    return idx
+
+
 def serialize_fields(fields: dict) -> dict:
     steps = fields["steps"] if C.STEPS_AS_LIST else C.STEPS_JOINER.join(fields["steps"])
     return {C.OUT_DIAGNOSIS: fields["diag"], C.OUT_STEPS: steps, C.OUT_QUESTION: fields["question"]}

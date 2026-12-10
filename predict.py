@@ -20,7 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from src import config as C  # noqa: E402
 from src.generate import LlamaServer  # noqa: E402
-from src.pipeline import predict_one, to_json  # noqa: E402
+from src.pipeline import predict_one, processing_order, to_json  # noqa: E402
 
 
 def read_csv(path: str) -> list[dict]:
@@ -70,7 +70,7 @@ def main(argv: list[str] | None = None) -> int:
 
     rows = read_csv(args.input)
     t0 = time.perf_counter()
-    outputs: list[dict] = []
+    outputs: list[dict] = [{} for _ in rows]
     with LlamaServer(model=args.model, port=args.port, log_path=args.server_log) as srv:
         if srv.cold_start_s is not None:
             print(f"[server] готов за {srv.cold_start_s:.1f} c", file=sys.stderr)
@@ -80,8 +80,8 @@ def main(argv: list[str] | None = None) -> int:
         def gen(msgs, lang):
             return generate.chat(msgs, url=url, lang=lang)
 
-        for i, r in enumerate(rows, 1):
-            outputs.append(predict_one(r, gen))
+        for i, j in enumerate(processing_order(rows), 1):
+            outputs[j] = predict_one(rows[j], gen)
             if i % 10 == 0 or i == len(rows):
                 el = time.perf_counter() - t0
                 print(f"[{i}/{len(rows)}] {el:.1f} c, {el / i:.2f} c/запись", file=sys.stderr)

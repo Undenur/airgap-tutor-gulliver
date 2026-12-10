@@ -28,7 +28,7 @@ sys.path.insert(0, ROOT)
 
 from src import config as C  # noqa: E402
 from src import generate  # noqa: E402
-from src.pipeline import run_record, to_json  # noqa: E402
+from src.pipeline import processing_order, run_record, to_json  # noqa: E402
 
 # ----------------------------------------------------------------------------
 # Детектор языка ответа
@@ -216,7 +216,8 @@ def main(argv=None) -> int:
     rows: list[dict] = []
     try:
         with MemSampler(server.pid if server else None) as mem:
-            for i, rec in enumerate(records, 1):
+            for i, j in enumerate(processing_order(records), 1):
+                rec = records[j]
                 tr = run_record(rec, gen)
                 d = asdict(tr)
                 text = " ".join([tr.final[C.OUT_DIAGNOSIS], *tr.final[C.OUT_STEPS],

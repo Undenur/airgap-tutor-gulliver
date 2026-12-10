@@ -113,3 +113,10 @@ def test_predict_cli_writes_csv_and_jsonl(tmp_path, monkeypatch):
     assert len(rows) == 20 and list(json.loads(rows[0][C.OUT_COL_JSON])) == C.OUT_KEYS
     lines = out_jsonl.read_text(encoding="utf-8").splitlines()
     assert len(lines) == 20 and json.loads(lines[0])[C.OUT_COL_ID] == "ru01"
+
+
+def test_processing_order_groups_languages_and_output_order_kept():
+    rows = [rec(lang=l) for l in ["kz", "ru", "kz", "ru"]]
+    order = pipeline.processing_order(rows)
+    langs = [pipeline.map_lang(rows[i][C.COL_LANG]) for i in order]
+    assert langs == sorted(langs) and sorted(order) == [0, 1, 2, 3]
